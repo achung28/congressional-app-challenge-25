@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { cn } from "@/lib/utils"
+import { cn, cleanDisplayName, MAX_DISPLAY_NAME } from "@/lib/utils"
+import { apiFetch, ApiError } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -16,9 +17,9 @@ import { Label } from "@/components/ui/label"
 import Link from "next/link"
 
 import { User } from "firebase/auth";
-import { doc, setDoc } from "firebase/firestore";
-import { auth, db } from "@/app/firebaseConfig";
-import { createUserWithEmailAndPassword, updateProfile, signInWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
+
+import { auth } from "@/app/firebaseConfig";
+import { createUserWithEmailAndPassword, updateProfile, signInWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, sendEmailVerification } from "firebase/auth";
 
 import { useRouter } from 'next/navigation';
 
@@ -27,6 +28,9 @@ export function SignInForm({
   ...props
 }: React.ComponentPropsWithoutRef<"div">) {
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
+  const [resetMessage, setResetMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [resetSending, setResetSending] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -38,14 +42,41 @@ export function SignInForm({
     return () => unsubscribe();
   }, [router]);
 
+  const handleForgotPassword = async () => {
+    setResetMessage(null);
+    const email = (formRef.current?.elements.namedItem("email") as HTMLInputElement | null)?.value.trim() || "";
+    if (!email) {
+      setResetMessage({ ok: false, text: "Type your email above first, then tap \"Forgot your password?\" again." });
+      return;
+    }
+    setResetSending(true);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      // Same message whether or not the account exists, so this can't be used to check who has an account.
+      setResetMessage({ ok: true, text: "If an account exists for that email, a reset link is on its way. Check your inbox and spam folder." });
+    } catch (error) {
+      const code = (error && typeof error === "object" && "code" in error) ? (error as any).code : "";
+      if (code === "auth/user-not-found") {
+        setResetMessage({ ok: true, text: "If an account exists for that email, a reset link is on its way. Check your inbox and spam folder." });
+      } else if (code === "auth/invalid-email") {
+        setResetMessage({ ok: false, text: "That email address doesn't look right." });
+      } else if (code === "auth/too-many-requests") {
+        setResetMessage({ ok: false, text: "Too many attempts. Please wait a few minutes and try again." });
+      } else {
+        setResetMessage({ ok: false, text: "Couldn't send the reset email. Please try again." });
+      }
+    } finally {
+      setResetSending(false);
+    }
+  };
+
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = (e.target as any).email.value;
     const password = (e.target as any).password.value;
   
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      console.log("Signed in:", userCredential.user);
+      await signInWithEmailAndPassword(auth, email, password);
       router.push("/home");
     } catch (error) {
       alert("Sign-in error: " + (error as any).message);
@@ -58,11 +89,11 @@ export function SignInForm({
         <CardHeader>
           <CardTitle className="text-2xl">Sign In</CardTitle>
           <CardDescription>
-            Enter your email below to sign into to your account
+            Enter your email below to sign in to your account
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSignIn}>
+          <form ref={formRef} onSubmit={handleSignIn}>
             <div className="flex flex-col gap-6">
               <div className="grid gap-2">
                 <Label htmlFor="email">Email</Label>
@@ -76,14 +107,21 @@ export function SignInForm({
               <div className="grid gap-2">
                 <div className="flex items-center">
                   <Label htmlFor="password">Password</Label>
-                  <a
-                    href="#"
-                    className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={resetSending}
+                    className="ml-auto inline-block text-sm underline-offset-4 hover:underline cursor-pointer disabled:opacity-50"
                   >
-                    Forgot your password?
-                  </a>
+                    {resetSending ? "Sending..." : "Forgot your password?"}
+                  </button>
                 </div>
                 <Input id="password" type="password" required />
+                {resetMessage && (
+                  <p role="status" className={`text-sm ${resetMessage.ok ? "text-green-600" : "text-red-600"}`}>
+                    {resetMessage.text}
+                  </p>
+                )}
               </div>
               <Button type="submit" className="w-full">
                 Sign In
@@ -116,10 +154,13 @@ export function SignUpForm({
   ...props
 }: React.ComponentPropsWithoutRef<"div">) {
   const router = useRouter();
+  // While a new account is being set up, don't jump to /home: the profile must be saved first,
+  // then the new user goes to /tutorial.
+  const signingUp = useRef(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
+      if (user && !signingUp.current) {
         router.push("/home");
       }
     });
@@ -130,28 +171,33 @@ export function SignUpForm({
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = (e.target as any).email.value;
-    console.log("email", email);
     const password = (e.target as any).password.value;
-    const displayName = (e.target as any).displayName.value;
+    const displayName = cleanDisplayName((e.target as any).displayName.value);
+    if (!displayName) {
+      alert("Please enter a display name.");
+      return;
+    }
 
+    signingUp.current = true;
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      // The server creates the profile, so display names stay unique.
+      try {
+        await apiFetch("/api/profile", { displayName, create: true });
+      } catch (err) {
+        // Name taken (or the server failed): remove the half-made login so the same email can try again.
+        await userCredential.user.delete().catch(() => {});
+        signingUp.current = false;
+        alert(err instanceof ApiError ? err.message : "Sign-up failed. Please try again.");
+        return;
+      }
       await updateProfile(userCredential.user, { displayName });
+      // Ask the new user to confirm their email (needed before logging meetups). Sign-up still works if this fails.
+      await sendEmailVerification(userCredential.user).catch((err) => console.error("Verification email failed:", err));
 
-      const uid = userCredential.user.uid;
-
-      // Create the user's document
-      const userDocRef = doc(db, "users", uid);
-      await setDoc(userDocRef, {
-        email,
-        displayName,
-        points: 0,
-        avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}`,
-      });
-
-      console.log("User registered:", userCredential.user);
       router.push("/tutorial");
     } catch (error) {
+      signingUp.current = false;
       alert("Sign-up error: " + (error as any).message);
     }
   };
@@ -178,22 +224,23 @@ export function SignUpForm({
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="email">Display Name</Label>
+                <Label htmlFor="displayName">Display Name</Label>
                 <Input
                   id="displayName"
                   type="text"
+                  maxLength={MAX_DISPLAY_NAME}
                   required
                 />
               </div>
               <div className="grid gap-2">
                 <div className="flex items-center">
                   <Label htmlFor="password">Password</Label>
-                  <a
-                    href="#"
+                  <Link
+                    href="/sign-in"
                     className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
                   >
                     Forgot your password?
-                  </a>
+                  </Link>
                 </div>
                 <Input id="password" type="password" required />
               </div>
@@ -207,6 +254,10 @@ export function SignUpForm({
                 Sign In
               </Link>
             </div>
+            <p className="mt-2 text-center text-xs text-gray-600">
+              See what UnReel stores and who can see it:{" "}
+              <Link href="/privacy" className="underline underline-offset-4">Privacy</Link>
+            </p>
           </form>
         </CardContent>
       </Card>

@@ -1,0 +1,77 @@
+rules_version = '2';
+// UnReel Firestore security rules.
+// Points, streaks, meetups, friendships, the leaderboard and account deletion run in the app's API routes
+// (Firebase Admin), which skip these rules. The browser may only do what is allowed below.
+// Deploy: firebase deploy --only firestore:rules   (at the same time as the app that uses the API routes)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function okAvatar(a) { return a is string && a.size() <= 500 && a.matches('https://(i[.]ibb[.]co|ui-avatars[.]com)/.*'); }
+    function userExists(uid) { return exists(/databases/$(database)/documents/users/$(uid)); }
+
+    match /users/{uid} {
+      // Your own profile only. Other people's names and avatars come from the API (never emails).
+      allow read: if signedIn() && me() == uid;
+      // Profiles are created and renamed by /api/profile (display names are unique). Points are server-only.
+      allow create: if false;
+      allow update: if signedIn() && me() == uid
+        && changed().hasOnly(['avatar'])
+        && okAvatar(request.resource.data.avatar);
+      allow delete: if false; // /api/account/delete
+
+      match /friends/{fid} {
+        allow read: if signedIn() && me() == uid;
+        allow create, update: if false; // /api/friends/accept
+        allow delete: if signedIn() && (me() == uid || me() == fid); // remove friend
+      }
+      match /inFriendRequests/{fromId} {
+        allow read: if signedIn() && me() == uid;
+        allow create: if signedIn() && me() == fromId && uid != fromId && userExists(uid)
+          && request.resource.data.keys().hasOnly(['status', 'receivedAt'])
+          && request.resource.data.status == 'pending';
+        allow update: if false;
+        allow delete: if signedIn() && (me() == uid || me() == fromId);
+      }
+      match /outFriendRequests/{toId} {
+        allow read: if signedIn() && me() == uid;
+        allow create: if signedIn() && me() == uid && toId != uid && userExists(toId)
+          && request.resource.data.keys().hasOnly(['status', 'sentAt'])
+          && request.resource.data.status == 'pending';
+        allow update: if false;
+        allow delete: if signedIn() && (me() == uid || me() == toId);
+      }
+    }
+
+    match /connections/{cid} {
+      function member() { return signedIn() && me() in resource.data.users; }
+      allow read: if member();
+      allow create: if false; // /api/friends/accept
+      // Only the meet interval; streaks are server-only.
+      allow update: if member()
+        && changed().hasOnly(['meetInterval'])
+        && request.resource.data.meetInterval is int
+        && request.resource.data.meetInterval >= 1 && request.resource.data.meetInterval <= 30;
+      allow delete: if member(); // remove friend
+
+      match /meetups/{mid} {
+        function pair() {
+          return signedIn() && me() in get(/databases/$(database)/documents/connections/$(cid)).data.users;
+        }
+        allow read: if pair();
+        allow create: if false; // /api/meetups
+        // Add a selfie and caption to a meetup you were part of.
+        allow update: if pair()
+          && changed().hasOnly(['selfie_url', 'caption'])
+          && (!('selfie_url' in changed()) || (request.resource.data.selfie_url is string
+                && request.resource.data.selfie_url.size() <= 500
+                && request.resource.data.selfie_url.matches('https://i[.]ibb[.]co/.*')))
+          && (!('caption' in changed()) || (request.resource.data.caption is string
+                && request.resource.data.caption.size() <= 300));
+        allow delete: if pair(); // remove friend
+      }
+    }
+    // Anything else (handles, qrRedemptions, usage, ...) is server-only: no rule = no access.
+  }
+}

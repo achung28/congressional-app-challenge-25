@@ -4,15 +4,14 @@ import { useState, useEffect, useCallback } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
-  query,
-  where,
   getDocs,
   setDoc,
   doc,
   deleteDoc,
-  addDoc,
   getDoc,
 } from "firebase/firestore";
+import { apiFetch, ApiError } from "@/lib/api";
+import { sendFriendRequest as sendRequest } from "@/lib/friend-requests";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { auth, db } from "@/app/firebaseConfig";
@@ -26,39 +25,26 @@ export default function AddFriendComponent() {
   const [sentRequests, setSentRequests] = useState<any[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
 
-  // Fetch requests logic as a callback so it can be reused
+  // Fetch requests logic as a callback so it can be reused.
+  // Names and avatars come from the server, which only shares them for people linked to you.
   const fetchRequests = useCallback(async (uid: string) => {
-    // Fetch incoming friend requests
-    const inReqCol = collection(db, `users/${uid}/inFriendRequests`);
-    const inSnapshot = await getDocs(inReqCol);
-    const incoming = await Promise.all(
-      inSnapshot.docs.map(async (docSnap) => {
-        const userId = docSnap.id;
-        const userDocSnap = await getDoc(doc(db, "users", userId));
-        let userInfo = { id: userId };
-        if (userDocSnap.exists()) {
-          userInfo = { ...userInfo, ...userDocSnap.data() };
-        }
-        return userInfo;
-      })
-    );
-    setIncomingRequests(incoming);
-
-    // Fetch sent friend requests
-    const outReqCol = collection(db, `users/${uid}/outFriendRequests`);
-    const outSnapshot = await getDocs(outReqCol);
-    const sent = await Promise.all(
-      outSnapshot.docs.map(async (docSnap) => {
-        const userId = docSnap.id;
-        const userDocSnap = await getDoc(doc(db, "users", userId));
-        let userInfo = { id: userId };
-        if (userDocSnap.exists()) {
-          userInfo = { ...userInfo, ...userDocSnap.data() };
-        }
-        return userInfo;
-      })
-    );
-    setSentRequests(sent);
+    const [inSnapshot, outSnapshot] = await Promise.all([
+      getDocs(collection(db, `users/${uid}/inFriendRequests`)),
+      getDocs(collection(db, `users/${uid}/outFriendRequests`)),
+    ]);
+    const ids = [...inSnapshot.docs, ...outSnapshot.docs].map((d) => d.id);
+    let profiles: Record<string, any> = {};
+    if (ids.length) {
+      try {
+        const res = await apiFetch<{ profiles: any[] }>("/api/users/profiles", { ids });
+        profiles = Object.fromEntries(res.profiles.map((p) => [p.id, p]));
+      } catch (err) {
+        console.error("Error loading profiles:", err);
+      }
+    }
+    const withProfile = (id: string) => ({ id, displayName: "Unknown user", ...profiles[id] });
+    setIncomingRequests(inSnapshot.docs.map((d) => withProfile(d.id)));
+    setSentRequests(outSnapshot.docs.map((d) => withProfile(d.id)));
   }, []);
 
   useEffect(() => {
@@ -70,43 +56,32 @@ export default function AddFriendComponent() {
 
   useEffect(() => {
     if (!currentUserId) return;
+    // fetchRequests is async: it sets state only after loading, not during the effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchRequests(currentUserId);
   }, [currentUserId, fetchRequests]);
 
   const handleSearch = async () => {
     if (!search) return;
     setHasSearched(true);
-    const q = query(collection(db, "users"), where("email", "==", search));
-    const querySnapshot = await getDocs(q);
-    const users = querySnapshot.docs
-      .filter((doc) => doc.id !== currentUserId)
-      .map((doc) => ({ id: doc.id, ...doc.data() }));
-    setResults(users);
+    try {
+      const res = await apiFetch<{ results: any[] }>("/api/users/search", { email: search });
+      setResults(res.results);
+    } catch (err) {
+      setResults([]);
+      alert(err instanceof ApiError ? err.message : "Search failed. Please try again.");
+    }
   };
 
   const sendFriendRequest = async (targetUserId: string) => {
     if (!currentUserId) return;
 
     try {
-      // Check if already friends
-      const friendDoc = await getDoc(doc(db, `users/${currentUserId}/friends`, targetUserId));
-      if (friendDoc.exists()) {
+      const result = await sendRequest(currentUserId, targetUserId);
+      if (result === "already-friends") {
         alert("You are already friends with this user.");
         return;
       }
-
-      // Add to sender's outFriendRequests
-      await setDoc(
-        doc(db, `users/${currentUserId}/outFriendRequests`, targetUserId),
-        { status: "pending", sentAt: Date.now() }
-      );
-
-      // Add to receiver's inFriendRequests
-      await setDoc(
-        doc(db, `users/${targetUserId}/inFriendRequests`, currentUserId),
-        { status: "pending", receivedAt: Date.now() }
-      );
-
       setSearch("");
       setResults([]);
       await fetchRequests(currentUserId);
@@ -119,24 +94,8 @@ export default function AddFriendComponent() {
   const acceptFriendRequest = async (fromUserId: string) => {
     if (!currentUserId) return;
     try {
-      // Create a connection document
-      const connectionRef = await addDoc(collection(db, "connections"), {
-        users: [currentUserId, fromUserId],
-        createdAt: Date.now(),
-        meetInterval: 1,
-      });
-      // Add to both users' friends subcollections
-      await setDoc(doc(db, `users/${currentUserId}/friends`, fromUserId), {
-        friendId: fromUserId,
-        connectionId: connectionRef.id,
-      });
-      await setDoc(doc(db, `users/${fromUserId}/friends`, currentUserId), {
-        friendId: currentUserId,
-        connectionId: connectionRef.id,
-      });
-      // Remove the friend requests
-      await deleteDoc(doc(db, `users/${currentUserId}/inFriendRequests`, fromUserId));
-      await deleteDoc(doc(db, `users/${fromUserId}/outFriendRequests`, currentUserId));
+      // The server checks the request is real, then creates the friendship for both of you.
+      await apiFetch("/api/friends/accept", { fromUserId });
       await fetchRequests(currentUserId);
     } catch (err) {
       console.error("Error accepting request:", err);
@@ -199,7 +158,7 @@ export default function AddFriendComponent() {
               key={user.id}
               className="flex items-center justify-between border p-2 rounded"
             >
-              <span>{user.displayName} ({user.email})</span>
+              <span className="min-w-0 truncate mr-2" title={user.displayName}>{user.displayName}</span>
               <Button
                 onClick={() => sendFriendRequest(user.id)}
                 className="text-sm cursor-pointer"
@@ -216,7 +175,10 @@ export default function AddFriendComponent() {
         {incomingRequests.length === 0 && <div className="text-gray-500">No incoming requests.</div>}
         {incomingRequests.map((user) => (
           <div key={user.id} className="flex items-center justify-between border p-2 rounded mb-2">
-            <span>{user.displayName} ({user.email})</span>
+            <span className="min-w-0 mr-2">
+              <span className="block truncate font-medium" title={user.displayName}>{user.displayName}</span>
+              {user.email && <span className="block truncate text-xs text-gray-500" title={user.email}>{user.email}</span>}
+            </span>
             <div className="flex gap-2">
               <Button onClick={() => acceptFriendRequest(user.id)} className="text-sm cursor-pointer">Accept</Button>
               <Button onClick={() => declineFriendRequest(user.id)} className="text-sm cursor-pointer" variant="outline">Decline</Button>
@@ -230,7 +192,7 @@ export default function AddFriendComponent() {
         {sentRequests.length === 0 && <div className="text-gray-500">No sent requests.</div>}
         {sentRequests.map((user) => (
           <div key={user.id} className="flex items-center justify-between border p-2 rounded mb-2">
-            <span>{user.displayName} ({user.email})</span>
+            <span className="min-w-0 truncate mr-2" title={user.displayName}>{user.displayName}</span>
             <Button onClick={() => cancelSentRequest(user.id)} className="text-sm cursor-pointer" variant="outline">Cancel</Button>
           </div>
         ))}

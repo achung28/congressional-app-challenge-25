@@ -13,17 +13,11 @@ type StreakAnimationProps = {
 function StreakAnimation({ streak }: StreakAnimationProps) {
   const [counterValue, setCounterValue] = useState(streak);
 
-  interface HandleCounterUpdate {
-    (increment: boolean): void;
-  }
-
-  const handleCounterUpdate: HandleCounterUpdate = (increment) => {
-    setCounterValue(increment ? counterValue + 1 : counterValue - 1);
-  };
-
+  // Count up by one shortly after showing, so the new streak "ticks" into place.
   useEffect(() => {
-    setTimeout(() => { handleCounterUpdate(true) }, 750)
-  }, [])
+    const timer = setTimeout(() => setCounterValue((value) => value + 1), 750);
+    return () => clearTimeout(timer);
+  }, []);
 
 
   return (

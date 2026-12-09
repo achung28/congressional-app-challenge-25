@@ -2,12 +2,14 @@
 
 import MainContent from "@/components/main-content"
 import { Button } from "@/components/ui/button"
+import { useRouter } from "next/navigation"
 
-export default function tutorial() {
+export default function Tutorial() {
+  const router = useRouter();
   return (
     <MainContent>
-      <h1 className="text-2xl font-bold mb-2">Tutorial: How to use ____</h1>
-      Streaks is a platform that makes it easy to track in-person meetups with your friends while having some friendly competition.
+      <h1 className="text-2xl font-bold mb-2">Tutorial: How to use UnReel</h1>
+      UnReel is a platform that makes it easy to track in-person meetups with your friends while having some friendly competition.
       <br />
       <br />
       To start a streak, first add your friend on the app by typing in their email address or send them an invite link.
@@ -26,7 +28,7 @@ export default function tutorial() {
       <br />
       <br />
 
-      <Button onClick={() => window.location.href = "/home"}>Go to home page</Button>
+      <Button onClick={() => router.push("/home")}>Go to home page</Button>
     </MainContent>
   )
 }

@@ -4,13 +4,14 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, updateDoc, getDoc } from "firebase/firestore";
 
 import MainContent from "@/components/main-content";
-import { Button } from "@/components/ui/button";
-import Image from "next/image"; // Ensure you have next/image installed
+import Image from "next/image";
+import { fileToJpeg, uploadPhoto } from "@/lib/photos";
 
-import { db } from "@/app/firebaseConfig"; // Ensure you import your Firestore instance
+import { db } from "@/app/firebaseConfig";
 
 export default function ProfileComponent() {
   const [user, setUser] = useState<any>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (u) => {
@@ -42,7 +43,7 @@ export default function ProfileComponent() {
     <MainContent>
       {user ? (
         <div className="space-y-2">
-          <h1 className="text-lg font-bold">{user.displayName}</h1>
+          <h1 className="text-lg font-bold line-clamp-2 [overflow-wrap:anywhere]">{user.displayName}</h1>
           <div><b>Points:</b> {user.points || 0}</div>
           <div><b>Avatar:</b> 
             <Image 
@@ -52,42 +53,30 @@ export default function ProfileComponent() {
               height={64}
               className="w-24 h-24 rounded-full border mt-2 object-cover object-center"
             />
-            <Button onClick={async () => {
-              const url = prompt("Enter a link to your new avatar image:");
-              if (url) {
-                // Simple URL validation
-                const isValidUrl = (str: string) => {
+            <label className="mt-2 inline-flex cursor-pointer items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 has-[:disabled]:opacity-50">
+              {uploadingAvatar ? "Uploading..." : "Change photo"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                disabled={uploadingAvatar}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file || !user?.uid) return;
+                  setUploadingAvatar(true);
                   try {
-                    new URL(str);
-                    return true;
-                  } catch {
-                    return false;
-                  }
-                };
-
-                if (!isValidUrl(url)) {
-                  alert("Please enter a valid URL.");
-                  return;
-                }
-
-                setUser((prev: any) => ({
-                  ...prev,
-                  avatar: url,
-                }));
-
-                // Optionally, update the avatar in your backend or Firebase user profile here
-                try {
-                  if (user?.uid) {
+                    const url = await uploadPhoto(await fileToJpeg(file, 512, true));
                     await updateDoc(doc(db, "users", user.uid), { avatar: url });
+                    setUser((prev: any) => ({ ...prev, avatar: url }));
+                  } catch (err) {
+                    alert(err instanceof Error ? err.message : "Couldn't change your photo. Please try again.");
+                  } finally {
+                    setUploadingAvatar(false);
                   }
-                } catch (e) {
-                  const errorMessage = e instanceof Error ? e.message : String(e);
-                  alert("Failed to update avatar." + errorMessage);
-                }
-              }
-            }}>
-            Edit avatar
-            </Button>
+                }}
+              />
+            </label>
           </div>
           {/* Add more fields if needed */}
         </div>

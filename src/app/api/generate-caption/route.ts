@@ -1,20 +1,24 @@
-import { NextRequest, NextResponse } from 'next/server';
-import OpenAI from 'openai';
+import { NextResponse } from 'next/server';
+import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
+import { AI_DAILY_LIMIT, aiError, openai, AI_MODEL } from '@/lib/server/openai';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+const MAX_IMAGE_CHARS = 3_000_000; // about a 2 MB photo as a data URL
 
-export async function POST(req: NextRequest) {
+// POST { imageUrl } → a one-line caption. Only the selfie just taken (data URL) or our own image host.
+export const POST = route(async (req) => {
+  const user = await requireUser(req);
+  requireVerifiedEmail(user);
+  const { imageUrl } = await readJson(req);
+  const ok =
+    typeof imageUrl === 'string' && imageUrl.length <= MAX_IMAGE_CHARS &&
+    (/^data:image\/(jpeg|png|webp);base64,/.test(imageUrl) || /^https:\/\/i\.ibb\.co\//.test(imageUrl));
+  if (!ok) throw new HttpError(400, 'Please take a selfie first.');
+  await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
+
   try {
-    const { imageUrl } = await req.json();
 
-    if (!imageUrl) {
-      return NextResponse.json({ error: 'imageUrl is required.' }, { status: 400 });
-    }
-
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4-turbo",
+    const completion = await openai().chat.completions.create({
+      model: AI_MODEL,
       messages: [
         {
           role: "system",
@@ -41,16 +45,9 @@ export async function POST(req: NextRequest) {
     });
 
     const caption = completion.choices[0]?.message?.content?.trim();
-    if (caption) {
-      return NextResponse.json({ caption });
-    } else {
-      return NextResponse.json({ error: 'Failed to generate caption.' }, { status: 500 });
-    }
+    if (!caption) throw new HttpError(502, 'Failed to generate caption.');
+    return NextResponse.json({ caption: caption.slice(0, 300) });
   } catch (error) {
-    console.error('OpenAI API error:', error);
-    if (error instanceof OpenAI.APIError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    aiError(error);
   }
-}
+});

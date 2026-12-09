@@ -6,6 +6,7 @@ import { useGesture } from '@use-gesture/react';
 import { animated, useSpring } from '@react-spring/web';
 import MainContent from "./main-content";
 import { Button } from "./ui/button";
+import { apiFetch } from "@/lib/api";
 
 type SuggestionData = {
   summary: string;
@@ -44,19 +45,10 @@ export default function FriendInfo({
     setIsGenerating(true);
     setSuggestionData(null);
     try {
-      const response = await fetch('/api/generate-ideas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          friendName: friendUsername,
-          meetups: meetups.slice(0, 20)
-        }),
+      const data = await apiFetch<SuggestionData>('/api/generate-ideas', {
+        friendName: friendUsername,
+        meetups: meetups.slice(0, 20).map((m) => ({ caption: m.caption, timestamp: m.timestamp })),
       });
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to fetch ideas');
-      }
-      const data = await response.json();
       if (data.summary && data.ideas) {
         setSuggestionData(data);
       } else {
@@ -187,8 +179,8 @@ export default function FriendInfo({
       return;
     }
 
-    if (meetInterval === "" || isNaN(Number(meetInterval)) || Number(meetInterval) < 1) {
-      setMessage("Please enter a valid positive number for meetInterval.");
+    if (meetInterval === "" || !Number.isInteger(Number(meetInterval)) || Number(meetInterval) < 1 || Number(meetInterval) > 30) {
+      setMessage("Please enter a whole number of days from 1 to 30.");
       return;
     }
 
@@ -234,7 +226,7 @@ export default function FriendInfo({
               style={{ aspectRatio: "1 / 1", objectFit: "cover" }}
             />
           )}
-          <h2 className="mt-3 text-2xl font-semibold text-gray-900">{friendUsername}</h2>
+          <h2 className="mt-3 text-2xl font-semibold text-gray-900 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]">{friendUsername}</h2>
         </div>
 
         {streak !== undefined && (

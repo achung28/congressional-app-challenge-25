@@ -29,7 +29,7 @@ export default function LandingPage() {
           <li>Earn points for streaks and compete on the leaderboard.</li>
         </ul>
 
-        <div className="flex justify-center gap-6">
+        <div className="flex flex-wrap justify-center gap-3 sm:gap-6">
           <Link
             href="/sign-in"
             className="px-6 py-3 rounded-md bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
@@ -49,6 +49,10 @@ export default function LandingPage() {
             About the creators
           </Link>
         </div>
+
+        <p className="mt-6 text-center text-sm">
+          <Link href="/privacy" className="underline underline-offset-4">Privacy</Link>
+        </p>
       </div>
     </main>
   );

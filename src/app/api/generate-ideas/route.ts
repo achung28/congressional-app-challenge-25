@@ -1,17 +1,23 @@
-import { NextRequest, NextResponse } from 'next/server';
-import OpenAI from 'openai';
+import { NextResponse } from 'next/server';
+import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
+import { AI_DAILY_LIMIT, aiError, openai, AI_MODEL } from '@/lib/server/openai';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+// POST { friendName, meetups } → meetup ideas. Signed-in users only, with a daily limit.
+export const POST = route(async (req) => {
+  const user = await requireUser(req);
+  requireVerifiedEmail(user);
+  const body = await readJson(req);
+  if (typeof body.friendName !== 'string' || !body.friendName.trim() || !Array.isArray(body.meetups)) {
+    throw new HttpError(400, 'friendName and meetups are required.');
+  }
+  const friendName = body.friendName.trim().slice(0, 30);
+  const meetups = body.meetups.slice(0, 20).map((m: any) => ({
+    caption: typeof m?.caption === 'string' ? m.caption.slice(0, 300) : '',
+    timestamp: typeof m?.timestamp === 'number' ? m.timestamp : 0,
+  }));
+  await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
 
-export async function POST(req: NextRequest) {
   try {
-    const { friendName, meetups } = await req.json();
-
-    if (!friendName || !meetups) {
-      return NextResponse.json({ error: 'friendName and meetups are required.' }, { status: 400 });
-    }
 
     const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
@@ -27,8 +33,8 @@ export async function POST(req: NextRequest) {
       history = "There are no past meetups on record.";
     }
 
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4-turbo",
+    const completion = await openai().chat.completions.create({
+      model: AI_MODEL,
       response_format: { type: "json_object" },
       messages: [
         {
@@ -51,17 +57,12 @@ export async function POST(req: NextRequest) {
     });
 
     const content = completion.choices[0]?.message?.content;
-    if (content) {
-      const parsed = JSON.parse(content);
-      return NextResponse.json(parsed);
-    } else {
-      return NextResponse.json({ error: 'Failed to generate ideas.' }, { status: 500 });
+    const parsed = content ? JSON.parse(content) : null;
+    if (!parsed || typeof parsed.summary !== 'string' || !Array.isArray(parsed.ideas)) {
+      throw new HttpError(502, 'Failed to generate ideas.');
     }
+    return NextResponse.json({ summary: parsed.summary, ideas: parsed.ideas.slice(0, 3).map(String) });
   } catch (error) {
-    console.error('OpenAI API error:', error);
-    if (error instanceof OpenAI.APIError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    aiError(error);
   }
-}
+});

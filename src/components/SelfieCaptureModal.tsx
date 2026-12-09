@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { apiFetch, ApiError } from "@/lib/api";
+import { toJpeg, uploadPhoto } from "@/lib/photos";
 import { Button } from "./ui/button";
 
 type Props = {
@@ -9,9 +11,7 @@ type Props = {
 
 export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [caption, setCaption] = useState("");
-  const [imageBlob, setImageBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
@@ -30,55 +30,29 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
     };
     startCamera();
 
+    const video = videoRef.current;
     return () => {
-      if (videoRef.current?.srcObject) {
-        const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
-        tracks.forEach((track) => track.stop());
-      }
+      const stream = video?.srcObject as MediaStream | null;
+      stream?.getTracks().forEach((track) => track.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const capturePhoto = () => {
-    if (!videoRef.current || !canvasRef.current) return;
-
-    const ctx = canvasRef.current.getContext("2d");
-    if (!ctx) return;
-
     const video = videoRef.current;
-    const canvas = canvasRef.current;
-
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    const dataUrl = canvas.toDataURL("image/jpeg");
-    setPreviewUrl(dataUrl);
-
-    canvas.toBlob((blob) => {
-      if (blob) {
-        setImageBlob(blob);
-      }
-    }, "image/jpeg");
+    if (!video || !video.videoWidth) return;
+    // Shrunk to at most 1280 px so uploads stay small and quick.
+    setPreviewUrl(toJpeg(video, video.videoWidth, video.videoHeight, 1280));
   };
 
   const generateCaption = async () => {
     if (!previewUrl) return;
     setIsGeneratingCaption(true);
     try {
-      const res = await fetch('/api/generate-caption', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageUrl: previewUrl }),
-      });
-      const data = await res.json();
-      if (data.caption) {
-        setCaption(data.caption);
-      } else {
-        throw new Error(data.error || 'Failed to generate caption');
-      }
+      const data = await apiFetch<{ caption: string }>('/api/generate-caption', { imageUrl: previewUrl });
+      setCaption(data.caption);
     } catch (err) {
-      alert("Error generating caption.");
+      alert(err instanceof Error ? err.message : "Error generating caption.");
       console.error("Caption generation error:", err);
     } finally {
       setIsGeneratingCaption(false);
@@ -86,29 +60,14 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
   };
 
   const upload = async () => {
-    if (!imageBlob) return;
+    if (!previewUrl) return;
     setUploading(true);
-
-    const formData = new FormData();
-    formData.append("image", imageBlob);
-    formData.append("key", "e42686b6e29d3a7a92bab30aca542c96"); // This seems to be a public key for a free image hosting service
-
     try {
-      const res = await fetch("https://api.imgbb.com/1/upload", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-      const imageUrl = data?.data?.url;
-      if (imageUrl) {
-        onUpload(imageUrl, caption.trim() ? caption : "No caption");
-        onClose();
-      } else {
-        alert("Upload failed");
-      }
+      const imageUrl = await uploadPhoto(previewUrl);
+      onUpload(imageUrl, caption.trim() ? caption : "No caption");
+      onClose();
     } catch (err) {
-      alert("Error uploading image");
-      setUploading(false);
+      alert(err instanceof ApiError ? err.message : "Error uploading image");
       console.error("Upload error:", err);
     } finally {
       setUploading(false);
@@ -144,6 +103,8 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
           </>
         ) : (
           <>
+            {/* A local preview (data URL): next/image would add nothing here. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewUrl}
               alt="Preview"
@@ -176,7 +137,6 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
           </>
         )}
       </div>
-      <canvas ref={canvasRef} style={{ display: "none" }} />
     </div>
   );
 }

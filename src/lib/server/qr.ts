@@ -1,0 +1,70 @@
+// Signed, short-lived, single-use QR codes for meetups.
+// The server signs { user, time, location, nonce }; a phone can't make one up or change the time.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { serviceAccount } from "./admin";
+import { HttpError } from "./http";
+
+export const QR_TTL_MS = 30_000;
+const PREFIX = "UR2";
+
+export type QrPayload = { u: string; t: number; n: string; lat?: number; lon?: number };
+
+function secret(): string {
+  if (process.env.QR_SIGNING_SECRET) return process.env.QR_SIGNING_SECRET;
+  const sa = serviceAccount();
+  if (sa) return createHash("sha256").update("unreel-qr:" + sa.private_key).digest("hex");
+  if (process.env.FIRESTORE_EMULATOR_HOST) return "emulator-only-qr-secret";
+  throw new Error("No QR signing secret: set FIREBASE_SERVICE_ACCOUNT or QR_SIGNING_SECRET.");
+}
+
+// 128-bit HMAC-SHA256 tag: plenty for a code that lives 30 seconds, and it keeps the QR code small.
+const sign = (body: string) => createHmac("sha256", secret()).update(body).digest().subarray(0, 16).toString("base64url");
+
+// Compact text so the QR code stays easy to scan:
+// UR2.<uid>.<time base36>.<nonce>.<lat×1e4 base36>.<lon×1e4 base36>.<signature>
+const coord = (x?: number) => (x === undefined ? "" : Math.round(x * 1e4).toString(36));
+const uncoord = (s: string) => (s === "" ? undefined : parseInt(s, 36) / 1e4);
+
+export function makeQrToken(uid: string, lat?: number, lon?: number): { token: string; expiresAt: number } {
+  const t = Date.now();
+  const hasGeo = lat !== undefined && lon !== undefined;
+  const body = [PREFIX, uid, t.toString(36), randomBytes(8).toString("base64url"), coord(hasGeo ? lat : undefined), coord(hasGeo ? lon : undefined)].join(".");
+  return { token: `${body}.${sign(body)}`, expiresAt: t + QR_TTL_MS };
+}
+
+export function readQrToken(token: unknown): QrPayload {
+  const invalid = new HttpError(400, "This isn't an UnReel QR code.", "qr-invalid");
+  if (typeof token !== "string" || token.length > 300) throw invalid;
+  const parts = token.split(".");
+  if (parts.length !== 7 || parts[0] !== PREFIX) throw invalid;
+  const body = parts.slice(0, 6).join(".");
+  const expected = Buffer.from(sign(body));
+  const given = Buffer.from(parts[6]);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw invalid;
+  const [, u, t36, n, la, lo] = parts;
+  const p: QrPayload = { u, t: parseInt(t36, 36), n, lat: uncoord(la), lon: uncoord(lo) };
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(u) || !Number.isFinite(p.t) || !/^[A-Za-z0-9_-]{8,}$/.test(n)) throw invalid;
+  if ((p.lat === undefined) !== (p.lon === undefined)) throw invalid;
+  const age = Date.now() - p.t;
+  if (age > QR_TTL_MS) throw new HttpError(400, "QR code expired. Ask your friend to show it again.", "qr-expired");
+  if (age < -5_000) throw invalid; // issued "in the future": clock tricks
+  return p;
+}
+
+/** Distance in metres between two points (haversine). */
+export function metresBetween(lat1: number, lon1: number, lat2: number, lon2: number) {
+  const R = 6_371_000;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const a =
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+export function validCoords(lat: unknown, lon: unknown): lat is number {
+  return (
+    typeof lat === "number" && typeof lon === "number" &&
+    Number.isFinite(lat) && Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+  );
+}

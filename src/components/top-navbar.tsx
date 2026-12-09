@@ -16,14 +16,13 @@ export default function TopNavbar() {
   const [hasIncomingRequests, setHasIncomingRequests] = useState(false);
 
   useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
     let currentUid: string | null = null;
     const checkRequests = async (uid: string) => {
       const inReqCol = collection(db, `users/${uid}/inFriendRequests`);
       const snapshot = await getDocs(inReqCol);
       setHasIncomingRequests(snapshot.size > 0);
     };
-    unsubscribe = onAuthStateChanged(auth, (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
         currentUid = user.uid;
         checkRequests(user.uid);
@@ -32,7 +31,7 @@ export default function TopNavbar() {
       }
     });
     return () => {
-      if (unsubscribe) unsubscribe();
+      unsubscribe();
     };
   }, []);
 

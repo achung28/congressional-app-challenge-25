@@ -7,16 +7,7 @@ import TopNavbar from "@/components/top-navbar";
 import BottomNavbar from "@/components/bottom-navbar";
 import MainContent from "@/components/main-content";
 
-import { db } from "../firebaseConfig";
-import {
-  collection,
-  getDocs,
-  orderBy,
-  limit,
-  query,
-  getDoc,
-  doc,
-} from "firebase/firestore";
+import { apiFetch, ApiError } from "@/lib/api";
 import { useEffect, useState } from "react";
 
 interface UserData {
@@ -35,99 +26,26 @@ type StreakEntry = {
 
 export default function Leaderboard() {
   const [users, setUsers] = useState<UserData[]>([]);
-
-  useEffect(() => {
-    const fetchTopPointsUsers = async () => {
-      const q = query(
-        collection(db, "users"),
-        orderBy("points", "desc"),
-        limit(10)
-      );
-      const querySnapshot = await getDocs(q);
-      const usersData: UserData[] = [];
-
-      querySnapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        usersData.push({
-          id: docSnap.id,
-          displayName: data.displayName || "Unnamed",
-          points: data.points || 0,
-          avatar: data.avatar || "/Portrait_Placeholder.png",
-        });
-      });
-
-      setUsers(usersData);
-    };
-
-    fetchTopPointsUsers();
-  }, []);
-
   const [topStreaks, setTopStreaks] = useState<StreakEntry[] | null>(null);
 
+  // The server builds the leaderboard: names, avatars and scores only, live streaks only.
   useEffect(() => {
-    const fetchTopStreakUsers = async () => {
-      const userSnap = await getDocs(collection(db, "users"));
-      const usersMap: Record<string, UserData> = {};
-
-      await Promise.all(
-        userSnap.docs.map(async (userDoc) => {
-          const data = userDoc.data();
-          usersMap[userDoc.id] = {
-            id: userDoc.id,
-            displayName: data.displayName || "Unnamed",
-            points: data.points || 0,
-            avatar: data.avatar || "/Portrait_Placeholder.png",
-          };
-        })
-      );
-
-      const streakEntries: StreakEntry[] = [];
-      const seenConnections = new Set<string>();
-
-      for (const userId of Object.keys(usersMap)) {
-        const friendsSnap = await getDocs(
-          collection(db, `users/${userId}/friends`)
-        );
-
-        for (const friendDoc of friendsSnap.docs) {
-          const friendId = friendDoc.id;
-          const data = friendDoc.data();
-          const connectionId = data.connectionId;
-
-          if (!connectionId || seenConnections.has(connectionId)) continue;
-          seenConnections.add(connectionId);
-
-          try {
-            const connectionDoc = await getDoc(
-              doc(db, "connections", connectionId)
-            );
-            if (!connectionDoc.exists()) continue;
-
-            const connectionData = connectionDoc.data();
-            const streak = connectionData.streak;
-
-            if (typeof streak === "number" && usersMap[friendId]) {
-              streakEntries.push({
-                id: connectionId,
-                userA: usersMap[userId],
-                userB: usersMap[friendId],
-                streak,
-              });
-            }
-          } catch (error) {
-            console.error(`Failed to fetch connection ${connectionId}`, error);
-          }
-        }
-      }
-
-      const top10 = streakEntries
-        .sort((a, b) => b.streak - a.streak)
-        .slice(0, 10);
-
-      setTopStreaks(top10);
+    let active = true;
+    apiFetch<{ users: UserData[]; streaks: StreakEntry[] }>("/api/leaderboard")
+      .then((data) => {
+        if (!active) return;
+        setUsers(data.users);
+        setTopStreaks(data.streaks);
+      })
+      .catch((err) => {
+        if (!active) return; // left the page while it was loading
+        // Signed out: the page sends you to sign in, nothing to report.
+        if (!(err instanceof ApiError && err.status === 401)) console.error("Failed to load leaderboard", err);
+        setTopStreaks([]);
+      });
+    return () => {
+      active = false;
     };
-
-    fetchTopStreakUsers();
   }, []);
 
   return (
@@ -151,27 +69,27 @@ export default function Leaderboard() {
                           : "bg-white"
                           }`}
                       >
-                        <div className="flex items-center space-x-3">
-                          <span className="text-xl font-semibold text-gray-700 w-6 text-right">
+                        <div className="flex items-center space-x-3 min-w-0 flex-1">
+                          <span className="text-xl font-semibold text-gray-700 w-6 text-right shrink-0">
                             {index + 1}.
                           </span>
                           <Image
                             src={u.avatar || "/Portrait_Placeholder.png"}
                             alt={`${u.displayName}'s avatar`}
-                            className="w-8 h-8 rounded-full border object-cover object-center"
+                            className="w-8 h-8 rounded-full border object-cover object-center shrink-0"
                             width={32}
                             height={32}
                           />
-                          <span className="font-medium text-gray-800">
-                            {u.displayName}{" "}
-                            {isCurrentUser && (
-                              <span className="ml-1 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
+                          <span className="font-medium text-gray-800 truncate" title={u.displayName}>
+                            {u.displayName}
+                          </span>
+                          {isCurrentUser && (
+                              <span className="shrink-0 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
                                 You
                               </span>
                             )}
-                          </span>
                         </div>
-                        <span className="text-orange-500 font-bold">
+                        <span className="text-orange-500 font-bold shrink-0 ml-3">
                           {u.points} pts
                         </span>
                       </li>
@@ -199,11 +117,11 @@ export default function Leaderboard() {
                             : "bg-white"
                             }`}
                         >
-                          <div className="flex items-center space-x-3">
-                            <span className="text-xl font-semibold text-gray-700 w-6 text-right">
+                          <div className="flex items-center space-x-3 min-w-0 flex-1">
+                            <span className="text-xl font-semibold text-gray-700 w-6 text-right shrink-0">
                               {index + 1}.
                             </span>
-                            <div className="flex -space-x-4">
+                            <div className="flex -space-x-4 shrink-0">
                               <Image
                                 src={userA.avatar}
                                 alt={`${userA.displayName}'s avatar`}
@@ -219,16 +137,19 @@ export default function Leaderboard() {
                                 height={32}
                               />
                             </div>
-                            <span className="font-medium text-gray-800">
+                            <span
+                              className="font-medium text-gray-800 truncate"
+                              title={`${userA.displayName} & ${userB.displayName}`}
+                            >
                               {userA.displayName} & {userB.displayName}
-                              {isCurrentUserInvolved && (
-                                <span className="ml-2 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
-                                  You
-                                </span>
-                              )}
                             </span>
+                            {isCurrentUserInvolved && (
+                              <span className="shrink-0 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
+                                You
+                              </span>
+                            )}
                           </div>
-                          <span className="text-orange-500 font-bold flex items-center gap-1">
+                          <span className="text-orange-500 font-bold flex items-center gap-1 shrink-0 ml-3">
                             {streak}
                             <span className="text-2xl">🔥</span>
                           </span>

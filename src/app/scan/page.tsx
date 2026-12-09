@@ -11,158 +11,39 @@ import BottomNavbar from '@/components/bottom-navbar';
 import SelfieCaptureModal from '@/components/SelfieCaptureModal';
 
 import { db } from '@/app/firebaseConfig';
-import { addDoc, collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
+import { apiFetch, ApiError } from '@/lib/api';
 import Link from 'next/dist/client/link';
 import { Button } from '@/components/ui/button';
 import StreakAnimation from '@/components/streak-animation';
 import Image from 'next/image';
 
-async function processMeetUp(code: string): Promise<[boolean, string, number?, boolean?, string?, string?]> {
-  const [friendId, timestamp, friendLat, friendLon] = code.split(',');
+type MeetUpResult = [boolean, string, number?, boolean?, string?, string?];
 
-  if (Date.now() - parseInt(timestamp) > 10000) {
-    return [false, "QR code expired"];
-  }
+function getPosition(timeout = 10000): Promise<GeolocationPosition | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), { timeout });
+  });
+}
 
-  if (!navigator.geolocation) {
-    return [false, "Geolocation not supported"];
-  }
-
+// The server checks the friend's signed QR code (who, when, where, used once), then works out streak and points.
+async function processMeetUp(code: string): Promise<MeetUpResult> {
+  const pos = await getPosition();
+  if (!pos) return [false, "Location is needed to confirm a meetup. Please allow location and try again."];
   try {
-    const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(resolve, reject);
-    });
-
-    const userLat = pos.coords.latitude;
-    const userLon = pos.coords.longitude;
-    const distance = Math.sqrt(
-      Math.pow(userLat - parseFloat(friendLat), 2) +
-      Math.pow(userLon - parseFloat(friendLon), 2)
+    const res = await apiFetch<{ streak: number; streakIncreased: boolean; connectionId: string; meetupId: string }>(
+      '/api/meetups',
+      {
+        token: code,
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
     );
-
-    if (isNaN(distance)) {
-      return [false, "Invalid QR location data"];
-    }
-
-    console.log(`User location: ${userLat}, ${userLon}`);
-    console.log(`Friend location: ${friendLat}, ${friendLon}`);
-
-    if (distance < 0.0009 || friendLat == 'unknown' || friendLon == 'unknown') {
-      const userUid = (window as any).__currentUserUid || '';
-      const friendDocRef = doc(db, "users", userUid, "friends", friendId);
-      const friendDoc = await getDoc(friendDocRef);
-
-      if (!friendDoc.exists()) return [false, "Friend not found"];
-
-      const friendData = friendDoc.data() as { connectionId: string };
-      const connectionId = friendData.connectionId;
-
-      const meetupsCollectionRef = collection(db, "connections", connectionId, "meetups");
-
-      const meetupsSnapshot = await getDocs(meetupsCollectionRef);
-      let lastMeetup: any = null;
-      meetupsSnapshot.forEach(doc => {
-        const data = doc.data();
-        if (!lastMeetup || data.timestamp > lastMeetup.timestamp) {
-          lastMeetup = data;
-        }
-      });
-
-      let streak = 1;
-      let streakIncreased = false;
-
-      if (lastMeetup) {
-        // TODO: make it take into account the meet interval. Also, make sure the point system makes sense
-        const lastDate = new Date(lastMeetup.timestamp);
-        const now = new Date();
-        const yesterday = new Date(now);
-        yesterday.setDate(now.getDate() - 1);
-        yesterday.setHours(0, 0, 0, 0)
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        today.setHours(0, 0, 0, 0)
-        const lastDateDay = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate());
-        lastDateDay.setHours(0, 0, 0, 0)
-
-        if ((lastDateDay.getTime() !== yesterday.getTime()) && (lastDateDay.getTime() !== today.getTime())) {
-          console.log("Didn't meet up yesterday, so the streak gets reset to 1 or a new streak gets created")
-          const connectionRef = doc(db, "connections", connectionId);
-          const expire = new Date();
-          expire.setDate(now.getDate() + 2);
-          expire.setHours(0, 0, 0, 0);
-          await setDoc(connectionRef, { streak: 1, streak_expire: expire }, { merge: true });
-          streakIncreased = true;
-        } else if (lastDateDay.getTime() == today.getTime()) {
-          console.log("Last meeting was in the same day, so nothing happens to the streak")
-          const connectionRef = doc(db, "connections", connectionId);
-          const connectionSnap = await getDoc(connectionRef);
-          streak = 1;
-          if (connectionSnap.exists()) {
-            const data = connectionSnap.data();
-            if (typeof data.streak === "number") {
-              streak = data.streak;
-            }
-          }
-        } else {
-          const connectionRef = doc(db, "connections", connectionId);
-          const connectionSnap = await getDoc(connectionRef);
-          streak = 2;
-          if (connectionSnap.exists()) {
-            const data = connectionSnap.data();
-            if (typeof data.streak === "number") {
-              streak = data.streak + 1;
-            }
-            streakIncreased = true;
-
-            try {
-              const userRef = doc(db, "users", userUid);
-              const friendRef = doc(db, "users", friendId);
-
-              console.log("[Meetup] userUid:", userUid, "userRef.path:", userRef.path);
-              console.log("[Meetup] friendId:", friendId, "friendRef.path:", friendRef.path);
-
-              let userPoints = 0;
-              const userSnap = await getDoc(userRef);
-              if (userSnap.exists()) {
-                const data = userSnap.data();
-                userPoints = typeof data.points === "number" ? data.points : 0;
-              } else {
-                console.log("[Meetup] User document does not exist, will create with points=1");
-              }
-              await setDoc(userRef, { points: userPoints + 1 * streak }, { merge: true });
-              console.log("[Meetup] Updated user points to", userPoints + 1);
-
-              let friendPoints = 0;
-              const friendSnap = await getDoc(friendRef);
-              if (friendSnap.exists()) {
-                const data = friendSnap.data();
-                friendPoints = typeof data.points === "number" ? data.points : 0;
-              } else {
-                console.log("[Meetup] Friend document does not exist, will create with points=1");
-              }
-              await setDoc(friendRef, { points: friendPoints + 1 }, { merge: true });
-              console.log("[Meetup] Updated friend points to", friendPoints + 1);
-            } catch (err) {
-              console.error("[Meetup] Error updating points:", err);
-            }
-          }
-          await setDoc(connectionRef, { streak, streak_expire: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2) }, { merge: true });
-        }
-      }
-
-      const newMeetup = {
-        timestamp: Date.now(),
-        lat: userLat,
-        lon: userLon,
-      };
-
-      const meetUp = await addDoc(meetupsCollectionRef, newMeetup);
-
-      return [true, "Success", streak, streakIncreased, friendData.connectionId, meetUp.id];
-    } else {
-      return [false, "Too far away from friend"];
-    }
+    return [true, "Success", res.streak, res.streakIncreased, res.connectionId, res.meetupId];
   } catch (err) {
-    return [false, "Geolocation permission denied"];
+    return [false, err instanceof ApiError ? err.message : "Couldn't reach the server. Please try again."];
   }
 }
 
@@ -170,19 +51,13 @@ function QrScannerComponent() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [scannedData, setScannedData] = useState<string>('');
   const [error, setError] = useState<string>('');
-  const [processMeetUpSuccess, setProcessMeetUpSuccess] = useState<[boolean, string, number?, boolean?, string?, string?] | null>(null);
+  const [processMeetUpSuccess, setProcessMeetUpSuccess] = useState<MeetUpResult | null>(null);
   const scannerRef = useRef<QrScanner | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const hasScanned = useRef(false);
   const [showSelfieModal, setShowSelfieModal] = useState(false);
   const [showStreak, setShowStreak] = useState(false)
-  const [showResultPanel, setShowResultPanel] = useState(false);
-
-  useEffect(() => {
-    if (processMeetUpSuccess) {
-      setShowResultPanel(true);
-    }
-  }, [processMeetUpSuccess]);
+  const showResultPanel = processMeetUpSuccess !== null;
 
   useEffect(() => {
     const startScanner = async () => {
@@ -198,7 +73,6 @@ function QrScannerComponent() {
               if (!hasScanned.current) {
                 hasScanned.current = true;
                 setScannedData(result.data);
-                console.log("Scanned data:", result.data);
                 processMeetUp(result.data).then(setProcessMeetUpSuccess);
                 // scannerRef.current?.stop();
                 // streamRef.current?.getTracks().forEach(track => track.stop());
@@ -315,8 +189,6 @@ function QrScannerComponent() {
                 <SelfieCaptureModal
                   onClose={() => setShowSelfieModal(false)}
                   onUpload={(imgUrl, caption) => {
-                    console.log("Uploaded selfie URL:", imgUrl);
-                    console.log("Caption:", caption);
                     if (!processMeetUpSuccess || !processMeetUpSuccess[4] || !processMeetUpSuccess[5]) {
                       console.error("No connection ID or meetup ID available for selfie upload");
                       return;
@@ -408,6 +280,8 @@ export default function QrScanPage() {
 
   // on first load
   useEffect(() => {
+    // checkPermissions is async: it sets state only after the browser answers.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     checkPermissions();
     let cameraPerm: any, geoPerm: any;
     if (typeof navigator !== 'undefined' && navigator.permissions) {
@@ -426,13 +300,6 @@ export default function QrScanPage() {
     };
   }, []);
 
-  // On button click and state change
-  useEffect(() => {
-    if (!firstPermissionCheck) {
-      checkPermissions();
-    }
-  }, [firstPermissionCheck]);
-
   useEffect(() => {
     const updateSize = () => {
       setQrSize(Math.min(window.innerWidth * 0.75, window.innerHeight * 0.75));
@@ -442,35 +309,26 @@ export default function QrScanPage() {
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
-  // start qr code
+  // Show a signed QR code that the server refreshes every 10 seconds (each code works for 30 seconds, once).
   useEffect(() => {
     if (showPermissionPopup) return;
-    let interval: NodeJS.Timeout;
     let isMounted = true;
     const updateQrText = async () => {
-      let geo = 'unknown,unknown';
-      if (navigator.geolocation) {
-        try {
-          geo = await new Promise<string>((resolve) => {
-            navigator.geolocation.getCurrentPosition(
-              pos => resolve(`${pos.coords.latitude},${pos.coords.longitude}`),
-              () => resolve('unknown,unknown'),
-              { timeout: 5000 }
-            );
-          });
-        } catch {
-          geo = 'unknown,unknown';
-        }
-      }
-      if (isMounted && typeof window !== 'undefined') {
-        const userUid = (window as any).__currentUserUid || '';
-        setQrText(`${userUid},${Date.now()},${geo}`);
+      const pos = await getPosition(5000);
+      try {
+        const { token } = await apiFetch<{ token: string }>('/api/qr-token', pos
+          ? { lat: pos.coords.latitude, lon: pos.coords.longitude }
+          : {});
+        if (isMounted) setQrText(token);
+      } catch (err) {
+        console.error('Could not refresh QR code', err);
       }
     };
-    setTimeout(updateQrText, 250);
-    interval = setInterval(updateQrText, 2500);
+    const first = setTimeout(updateQrText, 250);
+    const interval = setInterval(updateQrText, 10000);
     return () => {
       isMounted = false;
+      clearTimeout(first);
       clearInterval(interval);
     };
   }, [showPermissionPopup]);
@@ -478,9 +336,6 @@ export default function QrScanPage() {
   return (
     <PageProtected>
       {(user) => {
-        if (typeof window !== 'undefined') {
-          (window as any).__currentUserUid = user.uid;
-        }
         return (
           <>
             <TopNavbar />

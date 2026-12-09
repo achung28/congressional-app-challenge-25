@@ -6,7 +6,8 @@ import PageProtected from "@/components/authentication";
 import TopNavbar from "@/components/top-navbar";
 import BottomNavbar from "@/components/bottom-navbar";
 import { db } from "@/app/firebaseConfig";
-import { collection, getDocs, doc, getDoc, deleteDoc, updateDoc, deleteField } from "firebase/firestore";
+import { collection, getDocs, doc, getDoc } from "firebase/firestore";
+import { apiFetch } from "@/lib/api";
 import MainContent from "@/components/main-content";
 import FriendInfo from "@/components/friend-info";
 
@@ -19,39 +20,29 @@ function FriendsList({ user }: { user: any }) {
   const fetchFriends = async () => {
     const friendsCol = collection(db, `users/${user.uid}/friends`);
     const snapshot = await getDocs(friendsCol);
+    // Friends' names and avatars come from the server (no emails).
+    let profiles: Record<string, { displayName: string; avatar: string }> = {};
+    if (snapshot.size) {
+      try {
+        const res = await apiFetch<{ profiles: any[] }>("/api/users/profiles", { ids: snapshot.docs.map((d) => d.id) });
+        profiles = Object.fromEntries(res.profiles.map((p) => [p.id, p]));
+      } catch (err) {
+        console.error("Error loading friend profiles:", err);
+      }
+    }
     const friendsList = await Promise.all(snapshot.docs.map(async docSnap => {
       const data = docSnap.data();
-      // Fetch friend's user document for displayName/email
-      const userDocSnap = await getDoc(doc(db, "users", data.friendId));
-      let displayName = data.friendId;
-      let email = undefined;
-      let avatar = undefined;
-      if (userDocSnap.exists()) {
-        const userData = userDocSnap.data();
-        displayName = userData.displayName || data.friendId;
-        email = userData.email;
-        avatar = userData.avatar;
-      }
+      const displayName = profiles[data.friendId]?.displayName || "Unknown user";
+      const avatar = profiles[data.friendId]?.avatar || "/Portrait_Placeholder.png";
 
+      // A streak only counts until streak_expire; after that it's shown as no streak.
       let streak = undefined;
       const connectionDoc = await getDoc(doc(db, "connections", data.connectionId));
       if (connectionDoc.exists()) {
         const connectionData = connectionDoc.data();
-        if (connectionData.streak_expire !== undefined) {
-          const today = new Date();
-          const streak_expire_date = new Date(connectionData.streak_expire.toDate())
-          console.log("Today: ", today)
-          console.log("Steak expire: ", streak_expire_date)
-          if (streak_expire_date < today) {
-            console.log("Streak expired");
-            await updateDoc(doc(db, "connections", data.connectionId), {
-              streak: deleteField(),
-              streak_expire: deleteField(),
-            });
-          } else {
-            console.log("streak not expired")
-            streak = connectionData.streak || undefined;
-          }
+        const expire = connectionData.streak_expire?.toDate?.();
+        if (expire && expire > new Date() && typeof connectionData.streak === "number") {
+          streak = connectionData.streak;
         }
       }
 
@@ -70,13 +61,11 @@ function FriendsList({ user }: { user: any }) {
         })
         .sort((a, b) => b.timestamp - a.timestamp);
 
-      console.log("Meetups for connection", data.connectionId, ":", meetups);
 
       return {
         id: docSnap.id,
         ...data,
         displayName,
-        email,
         avatar,
         streak,
         meetups,
@@ -87,8 +76,10 @@ function FriendsList({ user }: { user: any }) {
 
   useEffect(() => {
     if (!user) return;
+    // fetchFriends is async: it sets state only after loading, not during the effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchFriends();
-    // eslint-disable-next-line
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   return (
@@ -129,13 +120,12 @@ function FriendsList({ user }: { user: any }) {
                     alt="avatar"
                     width={40}
                     height={40}
-                    className="w-10 h-10 rounded-full border object-cover object-center"
+                    className="w-10 h-10 rounded-full border object-cover object-center shrink-0"
                   />
-                  <span className="text-lg font-medium">{friend.displayName}
-                    {friend.streak !== undefined && (
-                      <span className="ml-2 text-sm text-gray-500">Streak: {friend.streak}</span>
-                    )}
-                  </span>
+                  <span className="text-lg font-medium truncate min-w-0" title={friend.displayName}>{friend.displayName}</span>
+                  {friend.streak !== undefined && (
+                    <span className="text-sm text-gray-500 shrink-0">Streak: {friend.streak}</span>
+                  )}
                 </button>
               )))
             }
