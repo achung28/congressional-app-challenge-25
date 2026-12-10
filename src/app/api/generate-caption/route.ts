@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
-import { AI_DAILY_LIMIT, aiError, openai, AI_MODEL } from '@/lib/server/openai';
+import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
 
 const MAX_IMAGE_CHARS = 3_000_000; // about a 2 MB photo as a data URL
 
@@ -18,7 +18,7 @@ export const POST = route(async (req) => {
   try {
 
     const completion = await openai().chat.completions.create({
-      model: AI_MODEL,
+      ...aiOptions(60),
       messages: [
         {
           role: "system",
@@ -40,8 +40,6 @@ export const POST = route(async (req) => {
           ]
         }
       ],
-      temperature: 0.7,
-      max_tokens: 60,
     });
 
     const caption = completion.choices[0]?.message?.content?.trim();

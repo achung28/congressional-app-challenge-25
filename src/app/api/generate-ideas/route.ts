@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
-import { AI_DAILY_LIMIT, aiError, openai, AI_MODEL } from '@/lib/server/openai';
+import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
 
 // POST { friendName, meetups } → meetup ideas. Signed-in users only, with a daily limit.
 export const POST = route(async (req) => {
@@ -34,8 +34,7 @@ export const POST = route(async (req) => {
     }
 
     const completion = await openai().chat.completions.create({
-      model: AI_MODEL,
-      response_format: { type: "json_object" },
+      ...aiOptions(250, true),
       messages: [
         {
           role: "system",
@@ -52,8 +51,6 @@ export const POST = route(async (req) => {
           content: `Here is my meetup history with ${friendName}:\n${history}\n\nBased on our history, what should we do next? Please return the response as a JSON object with a "summary" and an "ideas" array.`
         }
       ],
-      temperature: 0.7,
-      max_tokens: 250,
     });
 
     const content = completion.choices[0]?.message?.content;

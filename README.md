@@ -17,7 +17,7 @@ A reverse social media app coded by two high school students for the Congression
 | `QR_SIGNING_SECRET` | Vercel (optional) | Signs the meetup QR codes. If it's not set, a secret is derived from the service-account key. |
 | `REQUIRE_VERIFIED_EMAIL` | Vercel (optional) | On by default: logging meetups and using AI need a confirmed email. Set to `false` to switch off. |
 | `IMGBB_API_KEY` | Vercel (server only) | **Required for photos** (meetup selfies, profile photos). Uploads now go through `/api/upload`, so the key never reaches the browser. |
-| `OPENAI_MODEL` | Vercel (optional) | Which OpenAI model the AI features use. Default `gpt-4o-mini`; it must accept images. |
+| `OPENAI_MODEL` | Vercel (optional) | Which OpenAI model the AI features use. Default `gpt-6-luna` (OpenAI switches `gpt-4o-mini` off on 14 Jan 2027; until then `gpt-4o-mini` still works here as a way back). It must accept images. |
 | `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` | Vercel (optional) | Turns on Firebase App Check (reCAPTCHA Enterprise). Enforce it in Firebase console → App Check afterwards. |
 
 ### Firestore security rules
