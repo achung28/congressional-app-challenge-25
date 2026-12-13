@@ -9,7 +9,12 @@ import { db } from "@/app/firebaseConfig";
 import { collection, getDocs, doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "@/lib/api";
 import MainContent from "@/components/main-content";
-import FriendInfo from "@/components/friend-info";
+import dynamic from "next/dynamic";
+
+// Only shown after tapping a friend.
+const FriendInfo = dynamic(() => import("@/components/friend-info"), {
+  loading: () => <p className="text-gray-500">Loading...</p>,
+});
 
 function FriendsList({ user }: { user: any }) {
   const [friends, setFriends] = useState<any[] | null>(null);

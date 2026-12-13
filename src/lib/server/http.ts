@@ -1,6 +1,7 @@
 // Small helpers shared by the API routes: errors, sign-in check, JSON body, daily limits.
 import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import type { DocumentReference } from "firebase-admin/firestore";
 import type { DecodedIdToken } from "firebase-admin/auth";
 import { adminAuth, adminDb } from "./admin";
 
@@ -54,7 +55,7 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
   throw new HttpError(400, "Bad request.");
 }
 
-/** Counts one use of `bucket` for this user today and refuses once `limit` is reached. */
+/** Counts one use of `bucket` for this user today and refuses once `limit` is reached. Returns the counter's document. */
 export async function useDailyQuota(uid: string, bucket: string, limit: number) {
   const day = new Date().toISOString().slice(0, 10);
   const ref = adminDb().doc(`usage/${uid}_${bucket}_${day}`);
@@ -67,5 +68,15 @@ export async function useDailyQuota(uid: string, bucket: string, limit: number) 
       { uid, bucket, day, count: FieldValue.increment(1), expireAt: Timestamp.fromMillis(Date.now() + 3 * 86400000) },
       { merge: true },
     );
+  });
+  return ref;
+}
+
+/** Gives one try back (used when the AI call failed through no fault of the user). Never goes below zero. */
+export async function giveBackDailyQuota(ref: DocumentReference) {
+  await adminDb().runTransaction(async (t) => {
+    const snap = await t.get(ref);
+    const count = snap.exists ? Number(snap.get("count")) || 0 : 0;
+    if (count > 0) t.update(ref, { count: count - 1 });
   });
 }

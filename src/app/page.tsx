@@ -10,8 +10,7 @@ export default function LandingPage() {
         fill
         style={{ objectFit: 'cover', zIndex: -1 }}
       />
-      <Link href="https://www.vecteezy.com/free-photos/autumn" className="absolute bottom-2 right-2 text-white bg-black/60 px-2 py-1 text-sm rounded z-10">Autumn Stock photos by Vecteezy</Link>
-      <div className="max-w-4xl h-screen sm:h-auto p-8 sm:rounded-2xl sm:shadow-lg sm:border sm:border-gray-200 bg-white/60 backdrop-blur-sm">
+      <div className="max-w-4xl min-h-screen sm:min-h-0 p-8 sm:rounded-2xl sm:shadow-lg sm:border sm:border-gray-200 bg-white/60 backdrop-blur-sm">
         <Image src="/logo.png" alt="logo" width={100} height={100} className="mx-auto" />
         <h1 className="text-center text-4xl font-extrabold text-blue-600 mb-6">
           UnReel
@@ -49,10 +48,6 @@ export default function LandingPage() {
             About the creators
           </Link>
         </div>
-
-        <p className="mt-6 text-center text-sm">
-          <Link href="/privacy" className="underline underline-offset-4">Privacy</Link>
-        </p>
       </div>
     </main>
   );

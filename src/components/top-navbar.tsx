@@ -3,12 +3,17 @@
 import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { ArrowLeft, Settings, User, UserPlus } from 'lucide-react';
-import ProfileComponent from './profile';
-import SettingsComponent from './settings';
-import AddFriendComponent from './add-friend';
+import dynamic from 'next/dynamic';
 import { auth, db } from '@/app/firebaseConfig';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, getDocs } from 'firebase/firestore';
+
+const Loading = () => <p className="p-6 text-gray-500">Loading...</p>;
+
+// Only opened on tap, so they load then, not with the page.
+const ProfileComponent = dynamic(() => import('./profile'), { loading: Loading });
+const SettingsComponent = dynamic(() => import('./settings'), { loading: Loading });
+const AddFriendComponent = dynamic(() => import('./add-friend'), { loading: Loading });
 
 export default function TopNavbar() {
   const [activeOverlay, setActiveOverlay] = useState<'profile' | 'settings' | 'add-friend' | null>(null);

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
+import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota, giveBackDailyQuota } from '@/lib/server/http';
+import { refundable } from '@/lib/server/refund';
 import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
 
 const MAX_IMAGE_CHARS = 3_000_000; // about a 2 MB photo as a data URL
@@ -13,7 +14,7 @@ export const POST = route(async (req) => {
     typeof imageUrl === 'string' && imageUrl.length <= MAX_IMAGE_CHARS &&
     (/^data:image\/(jpeg|png|webp);base64,/.test(imageUrl) || /^https:\/\/i\.ibb\.co\//.test(imageUrl));
   if (!ok) throw new HttpError(400, 'Please take a selfie first.');
-  await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
+  const quotaRef = await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
 
   try {
 
@@ -46,6 +47,7 @@ export const POST = route(async (req) => {
     if (!caption) throw new HttpError(502, 'Failed to generate caption.');
     return NextResponse.json({ caption: caption.slice(0, 300) });
   } catch (error) {
+    if (refundable(error)) await giveBackDailyQuota(quotaRef).catch(console.error);
     aiError(error);
   }
 });

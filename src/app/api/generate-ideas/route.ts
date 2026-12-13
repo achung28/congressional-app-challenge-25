@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota } from '@/lib/server/http';
+import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota, giveBackDailyQuota } from '@/lib/server/http';
+import { refundable } from '@/lib/server/refund';
 import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
 
 // POST { friendName, meetups } → meetup ideas. Signed-in users only, with a daily limit.
@@ -15,7 +16,7 @@ export const POST = route(async (req) => {
     caption: typeof m?.caption === 'string' ? m.caption.slice(0, 300) : '',
     timestamp: typeof m?.timestamp === 'number' ? m.timestamp : 0,
   }));
-  await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
+  const quotaRef = await useDailyQuota(user.uid, 'ai', AI_DAILY_LIMIT);
 
   try {
 
@@ -60,6 +61,7 @@ export const POST = route(async (req) => {
     }
     return NextResponse.json({ summary: parsed.summary, ideas: parsed.ideas.slice(0, 3).map(String) });
   } catch (error) {
+    if (refundable(error)) await giveBackDailyQuota(quotaRef).catch(console.error);
     aiError(error);
   }
 });

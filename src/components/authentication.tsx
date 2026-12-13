@@ -87,7 +87,7 @@ export function SignInForm({
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
-          <CardTitle className="text-2xl">Sign In</CardTitle>
+          <CardTitle className="text-2xl"><h1>Sign In</h1></CardTitle>
           <CardDescription>
             Enter your email below to sign in to your account
           </CardDescription>
@@ -206,7 +206,7 @@ export function SignUpForm({
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
-          <CardTitle className="text-2xl">Sign Up</CardTitle>
+          <CardTitle className="text-2xl"><h1>Sign Up</h1></CardTitle>
           <CardDescription>
             Enter your information below to create an account
           </CardDescription>

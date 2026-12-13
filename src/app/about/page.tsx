@@ -1,5 +1,8 @@
+import type { Metadata } from "next"
 import MainContent from "@/components/main-content"
 import Link from "next/link";
+export const metadata: Metadata = { title: "About" }
+
 export default function About() {
   return (
     <MainContent>

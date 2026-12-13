@@ -2,7 +2,7 @@ import Link from "next/link";
 import MainContent from "@/components/main-content";
 import { privacySections, privacyUpdated } from "@/content/privacy";
 
-export const metadata = { title: "Privacy | UnReel" };
+export const metadata = { title: "Privacy" };
 
 export default function Privacy() {
   return (
