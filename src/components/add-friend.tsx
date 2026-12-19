@@ -24,6 +24,28 @@ export default function AddFriendComponent() {
   const [incomingRequests, setIncomingRequests] = useState<any[]>([]);
   const [sentRequests, setSentRequests] = useState<any[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
+  const [shareNote, setShareNote] = useState("");
+
+  // Opens the phone's share sheet; where there is none (e.g. Firefox on a computer), copies the link instead.
+  const shareFriendLink = async () => {
+    if (!currentUserId) return;
+    const url = `${window.location.origin}/friend?id=${currentUserId}`;
+    setShareNote("");
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: "Add Friend", url });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return; // closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNote("Link copied. Paste it to your friend.");
+    } catch {
+      setShareNote(`Copy this link and send it to your friend: ${url}`);
+    }
+  };
 
   // Fetch requests logic as a callback so it can be reused.
   // Names and avatars come from the server, which only shares them for people linked to you.
@@ -130,7 +152,8 @@ export default function AddFriendComponent() {
   return (
     <MainContent>
       <h2 className="text-2xl font-bold mb-4">Add a Friend</h2>
-      <Button onClick={() => {navigator.share({title: "Add Friend", url: `${window.location.origin}/friend?id=${currentUserId}`})}}>Send friend link</Button>
+      <Button onClick={shareFriendLink} disabled={!currentUserId}>Send friend link</Button>
+      {shareNote && <p role="status" className="mt-2 text-sm text-green-700 break-all">{shareNote}</p>}
       <br />
       <br />
       <div className="flex gap-2 mb-4">

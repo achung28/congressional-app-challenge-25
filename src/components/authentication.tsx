@@ -23,6 +23,37 @@ import { createUserWithEmailAndPassword, updateProfile, signInWithEmailAndPasswo
 
 import { useRouter } from 'next/navigation';
 
+// Short, friendly messages for Firebase sign-in and sign-up errors, shown under the form.
+function authErrorText(error: unknown, fallback: string): string {
+  const code = error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "";
+  switch (code) {
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "Wrong email or password.";
+    case "auth/invalid-email":
+      return "That email address doesn't look right.";
+    case "auth/email-already-in-use":
+      return "There's already an account with that email. Try signing in instead.";
+    case "auth/weak-password":
+      return "Choose a password with at least 6 characters.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a few minutes and try again.";
+    case "auth/network-request-failed":
+      return "Couldn't reach the server. Check your connection and try again.";
+    case "auth/user-disabled":
+      return "This account has been turned off.";
+    default:
+      return fallback;
+  }
+}
+
+function FormError({ text }: { text: string }) {
+  if (!text) return null;
+  return <p role="alert" className="text-sm text-red-600">{text}</p>;
+}
+
 export function SignInForm({
   className,
   ...props
@@ -31,6 +62,7 @@ export function SignInForm({
   const formRef = useRef<HTMLFormElement>(null);
   const [resetMessage, setResetMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [resetSending, setResetSending] = useState(false);
+  const [formError, setFormError] = useState("");
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -74,12 +106,13 @@ export function SignInForm({
     e.preventDefault();
     const email = (e.target as any).email.value;
     const password = (e.target as any).password.value;
-  
+    setFormError("");
+
     try {
       await signInWithEmailAndPassword(auth, email, password);
       router.push("/home");
     } catch (error) {
-      alert("Sign-in error: " + (error as any).message);
+      setFormError(authErrorText(error, "Couldn't sign in. Please try again."));
     }
   };
 
@@ -123,6 +156,7 @@ export function SignInForm({
                   </p>
                 )}
               </div>
+              <FormError text={formError} />
               <Button type="submit" className="w-full">
                 Sign In
               </Button>
@@ -157,6 +191,7 @@ export function SignUpForm({
   // While a new account is being set up, don't jump to /home: the profile must be saved first,
   // then the new user goes to /tutorial.
   const signingUp = useRef(false);
+  const [formError, setFormError] = useState("");
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -173,8 +208,9 @@ export function SignUpForm({
     const email = (e.target as any).email.value;
     const password = (e.target as any).password.value;
     const displayName = cleanDisplayName((e.target as any).displayName.value);
+    setFormError("");
     if (!displayName) {
-      alert("Please enter a display name.");
+      setFormError("Please enter a display name.");
       return;
     }
 
@@ -188,7 +224,7 @@ export function SignUpForm({
         // Name taken (or the server failed): remove the half-made login so the same email can try again.
         await userCredential.user.delete().catch(() => {});
         signingUp.current = false;
-        alert(err instanceof ApiError ? err.message : "Sign-up failed. Please try again.");
+        setFormError(err instanceof ApiError ? err.message : "Sign-up failed. Please try again.");
         return;
       }
       await updateProfile(userCredential.user, { displayName });
@@ -198,7 +234,7 @@ export function SignUpForm({
       router.push("/tutorial");
     } catch (error) {
       signingUp.current = false;
-      alert("Sign-up error: " + (error as any).message);
+      setFormError(authErrorText(error, "Sign-up failed. Please try again."));
     }
   };
 
@@ -233,17 +269,10 @@ export function SignUpForm({
                 />
               </div>
               <div className="grid gap-2">
-                <div className="flex items-center">
-                  <Label htmlFor="password">Password</Label>
-                  <Link
-                    href="/sign-in"
-                    className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
-                  >
-                    Forgot your password?
-                  </Link>
-                </div>
-                <Input id="password" type="password" required />
+                <Label htmlFor="password">Password</Label>
+                <Input id="password" type="password" minLength={6} required />
               </div>
+              <FormError text={formError} />
               <Button type="submit" className="w-full">
                 Sign Up
               </Button>

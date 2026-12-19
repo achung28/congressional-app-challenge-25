@@ -228,6 +228,7 @@ export default function QrScanPage() {
   const [expanded, setExpanded] = useState(false);
   const [qrSize, setQrSize] = useState<number | null>(null);
   const [qrText, setQrText] = useState<string>('0');
+  const [qrNotice, setQrNotice] = useState<string>('');
   const [permissionsChecked, setPermissionsChecked] = useState(false);
   const [firstPermissionCheck, setFirstPermissionCheck] = useState(true);
   const showPermissionPopup =
@@ -315,11 +316,17 @@ export default function QrScanPage() {
     let isMounted = true;
     const updateQrText = async () => {
       const pos = await getPosition(5000);
+      // A meetup only counts when both phones share their location, so no location means no QR code.
+      if (!pos) {
+        if (isMounted) { setQrText(''); setQrNotice('Turn on location to show your QR code.'); }
+        return;
+      }
       try {
-        const { token } = await apiFetch<{ token: string }>('/api/qr-token', pos
-          ? { lat: pos.coords.latitude, lon: pos.coords.longitude }
-          : {});
-        if (isMounted) setQrText(token);
+        const { token } = await apiFetch<{ token: string }>('/api/qr-token', {
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        });
+        if (isMounted) { setQrText(token); setQrNotice(''); }
       } catch (err) {
         console.error('Could not refresh QR code', err);
       }
@@ -383,10 +390,14 @@ export default function QrScanPage() {
                 >
                   <span className="mb-2 text-white font-semibold">Your QR code</span>
                   <div className="shadow flex flex-col items-center">
-                    <QRCode
-                      text={qrText || '0'}
-                      width={qrSize}
-                    />
+                    {qrNotice ? (
+                      <p className="bg-white rounded p-4 text-center text-black max-w-xs">{qrNotice}</p>
+                    ) : (
+                      <QRCode
+                        text={qrText || '0'}
+                        width={qrSize}
+                      />
+                    )}
                   </div>
                 </div>
               ) : (
@@ -396,7 +407,11 @@ export default function QrScanPage() {
                 >
                   <span className="mb-1 text-white font-semibold drop-shadow-md">Your QR code</span>
                   <div className="bg-white bg-opacity-80 p-2 rounded shadow">
-                    <QRCode text={qrText || '0'} width={100} />
+                    {qrNotice ? (
+                      <p className="w-[100px] text-xs text-center text-black">{qrNotice}</p>
+                    ) : (
+                      <QRCode text={qrText || '0'} width={100} />
+                    )}
                   </div>
                 </div>
               )}

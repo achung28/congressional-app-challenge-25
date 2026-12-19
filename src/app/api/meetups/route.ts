@@ -19,8 +19,11 @@ export const POST = route(async (req) => {
   const lat = body.lat as number;
   const lon = body.lon as number;
 
-  // The friend's location is in the signed code. If their phone had no GPS, the fresh signed code is the proof.
-  if (qr.lat !== undefined && qr.lon !== undefined && metresBetween(lat, lon, qr.lat, qr.lon) > MAX_DISTANCE_M) {
+  // The friend's location is in the signed code. Both phones must share location, or the meetup doesn't count.
+  if (qr.lat === undefined || qr.lon === undefined) {
+    throw new HttpError(400, "Your friend's phone needs location turned on to log a meetup.", "no-location");
+  }
+  if (metresBetween(lat, lon, qr.lat, qr.lon) > MAX_DISTANCE_M) {
     throw new HttpError(400, "Too far away from friend.", "too-far");
   }
 
@@ -80,11 +83,10 @@ export const POST = route(async (req) => {
 
     const meetupRef = meetupsRef.doc();
     t.set(meetupRef, {
+      // No coordinates are saved: the location is only used above to check you were together.
       timestamp: now,
-      lat,
-      lon,
       scannedBy: user.uid,
-      verifiedBy: qr.lat !== undefined ? "qr+gps" : "qr",
+      verifiedBy: "qr+gps",
     });
     t.set(redemptionRef, { uid: user.uid, owner: qr.u, at: now, expireAt: Timestamp.fromMillis(now + QR_TTL_MS + 86400000) });
     return { streak, streakIncreased, meetupId: meetupRef.id };
