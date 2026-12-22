@@ -3,9 +3,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { serviceAccount } from "./admin";
 import { HttpError } from "./http";
+import { coord, geoMask, uncoord } from "./qr-geo";
 
 export const QR_TTL_MS = 30_000;
-const PREFIX = "UR2";
+const PREFIX = "UR3";
 
 export type QrPayload = { u: string; t: number; n: string; lat?: number; lon?: number };
 
@@ -21,14 +22,13 @@ function secret(): string {
 const sign = (body: string) => createHmac("sha256", secret()).update(body).digest().subarray(0, 16).toString("base64url");
 
 // Compact text so the QR code stays easy to scan:
-// UR2.<uid>.<time base36>.<nonce>.<lat×1e4 base36>.<lon×1e4 base36>.<signature>
-const coord = (x?: number) => (x === undefined ? "" : Math.round(x * 1e4).toString(36));
-const uncoord = (s: string) => (s === "" ? undefined : parseInt(s, 36) / 1e4);
-
+// UR3.<uid>.<time base36>.<nonce>.<lat, hidden>.<lon, hidden>.<signature>
 export function makeQrToken(uid: string, lat?: number, lon?: number): { token: string; expiresAt: number } {
   const t = Date.now();
+  const n = randomBytes(8).toString("base64url");
+  const [latMask, lonMask] = geoMask(secret(), n);
   const hasGeo = lat !== undefined && lon !== undefined;
-  const body = [PREFIX, uid, t.toString(36), randomBytes(8).toString("base64url"), coord(hasGeo ? lat : undefined), coord(hasGeo ? lon : undefined)].join(".");
+  const body = [PREFIX, uid, t.toString(36), n, coord(latMask, hasGeo ? lat : undefined), coord(lonMask, hasGeo ? lon : undefined)].join(".");
   return { token: `${body}.${sign(body)}`, expiresAt: t + QR_TTL_MS };
 }
 
@@ -42,7 +42,8 @@ export function readQrToken(token: unknown): QrPayload {
   const given = Buffer.from(parts[6]);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw invalid;
   const [, u, t36, n, la, lo] = parts;
-  const p: QrPayload = { u, t: parseInt(t36, 36), n, lat: uncoord(la), lon: uncoord(lo) };
+  const [latMask, lonMask] = geoMask(secret(), n);
+  const p: QrPayload = { u, t: parseInt(t36, 36), n, lat: uncoord(latMask, la), lon: uncoord(lonMask, lo) };
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(u) || !Number.isFinite(p.t) || !/^[A-Za-z0-9_-]{8,}$/.test(n)) throw invalid;
   if ((p.lat === undefined) !== (p.lon === undefined)) throw invalid;
   const age = Date.now() - p.t;

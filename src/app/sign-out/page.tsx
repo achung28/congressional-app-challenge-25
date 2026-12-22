@@ -10,7 +10,7 @@ const SignOutPage = () => {
   useEffect(() => {
     const signOutUser = async () => {
       await auth.signOut();
-      router.push('/');
+      router.replace('/');
     };
 
     signOutUser();

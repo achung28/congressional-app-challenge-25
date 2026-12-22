@@ -118,6 +118,7 @@ export default function AddFriendComponent() {
     try {
       // The server checks the request is real, then creates the friendship for both of you.
       await apiFetch("/api/friends/accept", { fromUserId });
+      window.dispatchEvent(new Event("friends-changed")); // Home and the red dot load again
       await fetchRequests(currentUserId);
     } catch (err) {
       console.error("Error accepting request:", err);
@@ -130,6 +131,7 @@ export default function AddFriendComponent() {
     try {
       await deleteDoc(doc(db, `users/${currentUserId}/inFriendRequests`, fromUserId));
       await deleteDoc(doc(db, `users/${fromUserId}/outFriendRequests`, currentUserId));
+      window.dispatchEvent(new Event("friends-changed"));
       await fetchRequests(currentUserId);
     } catch (err) {
       console.error("Error declining request:", err);

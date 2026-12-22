@@ -32,8 +32,14 @@ export const POST = route(async (req) => {
   outgoing.forEach((r) => batch.delete(db.doc(`users/${r.id}/inFriendRequests/${uid}`)));
   await batch.commit();
 
-  const handles = await db.collection("handles").where("uid", "==", uid).get();
-  await Promise.all(handles.docs.map((h) => h.ref.delete()));
+  // Your handle, daily counters, and the used QR codes: your own and the ones you scanned.
+  const records = await Promise.all([
+    db.collection("handles").where("uid", "==", uid).get(),
+    db.collection("usage").where("uid", "==", uid).get(),
+    db.collection("qrRedemptions").where("owner", "==", uid).get(),
+    db.collection("qrRedemptions").where("uid", "==", uid).get(),
+  ]);
+  await Promise.all(records.flatMap((r) => r.docs.map((d) => d.ref.delete())));
 
   await db.recursiveDelete(me);
   await adminAuth().deleteUser(uid);

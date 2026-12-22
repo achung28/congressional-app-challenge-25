@@ -35,8 +35,12 @@ export default function TopNavbar() {
         setHasIncomingRequests(false);
       }
     });
+    // Sent by the Add Friends panel after a request was accepted or declined.
+    const recheck = () => { if (currentUid) checkRequests(currentUid); };
+    window.addEventListener('friends-changed', recheck);
     return () => {
       unsubscribe();
+      window.removeEventListener('friends-changed', recheck);
     };
   }, []);
 

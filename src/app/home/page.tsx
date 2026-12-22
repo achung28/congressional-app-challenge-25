@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import PageProtected from "@/components/authentication";
 import TopNavbar from "@/components/top-navbar";
@@ -22,7 +22,9 @@ function FriendsList({ user }: { user: any }) {
     meetups: any[]; friendId: string, connectionId: string, streak?: number, friendUsername: string, friendProfilePicUrl: string
   } | null>(null);
 
+  const latestLoad = useRef(0);
   const fetchFriends = async () => {
+    const load = ++latestLoad.current;
     const friendsCol = collection(db, `users/${user.uid}/friends`);
     const snapshot = await getDocs(friendsCol);
     // Friends' names and avatars come from the server (no emails).
@@ -76,14 +78,15 @@ function FriendsList({ user }: { user: any }) {
         meetups,
       };
     }));
-    setFriends(friendsList);
+    if (load === latestLoad.current) setFriends(friendsList); // two loads at once: keep the newer list
   };
 
   useEffect(() => {
     if (!user) return;
-    // fetchFriends is async: it sets state only after loading, not during the effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchFriends();
+    // Sent by the Add Friends panel after a request was accepted or declined.
+    window.addEventListener("friends-changed", fetchFriends);
+    return () => window.removeEventListener("friends-changed", fetchFriends);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 

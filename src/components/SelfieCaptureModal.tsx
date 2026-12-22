@@ -17,12 +17,14 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
   const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
 
   useEffect(() => {
+    let closed = false;
     const startCamera = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "user" },
         });
-        if (videoRef.current) videoRef.current.srcObject = stream;
+        if (closed) stream.getTracks().forEach((track) => track.stop()); // closed while the camera was starting
+        else if (videoRef.current) videoRef.current.srcObject = stream;
       } catch (err) {
         alert("Unable to access front camera");
         onClose();
@@ -32,6 +34,7 @@ export default function SelfieCaptureModal({ onClose, onUpload }: Props) {
 
     const video = videoRef.current;
     return () => {
+      closed = true;
       const stream = video?.srcObject as MediaStream | null;
       stream?.getTracks().forEach((track) => track.stop());
     };

@@ -63,11 +63,12 @@ export function SignInForm({
   const [resetMessage, setResetMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [resetSending, setResetSending] = useState(false);
   const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false); // stays on after a good sign-in, until Home opens
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
-        router.push("/home");
+        router.replace("/home");
       }
     });
 
@@ -108,10 +109,12 @@ export function SignInForm({
     const password = (e.target as any).password.value;
     setFormError("");
 
+    setBusy(true);
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      router.push("/home");
+      router.replace("/home");
     } catch (error) {
+      setBusy(false);
       setFormError(authErrorText(error, "Couldn't sign in. Please try again."));
     }
   };
@@ -157,8 +160,8 @@ export function SignInForm({
                 )}
               </div>
               <FormError text={formError} />
-              <Button type="submit" className="w-full">
-                Sign In
+              <Button type="submit" className="w-full" disabled={busy}>
+                {busy ? "Signing in..." : "Sign In"}
               </Button>
             </div>
             <div className="mt-4 text-center text-sm">
@@ -192,11 +195,12 @@ export function SignUpForm({
   // then the new user goes to /tutorial.
   const signingUp = useRef(false);
   const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false); // stays on after a good sign-up, until the tutorial opens
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user && !signingUp.current) {
-        router.push("/home");
+        router.replace("/home");
       }
     });
 
@@ -215,6 +219,7 @@ export function SignUpForm({
     }
 
     signingUp.current = true;
+    setBusy(true);
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       // The server creates the profile, so display names stay unique.
@@ -224,6 +229,7 @@ export function SignUpForm({
         // Name taken (or the server failed): remove the half-made login so the same email can try again.
         await userCredential.user.delete().catch(() => {});
         signingUp.current = false;
+        setBusy(false);
         setFormError(err instanceof ApiError ? err.message : "Sign-up failed. Please try again.");
         return;
       }
@@ -231,9 +237,10 @@ export function SignUpForm({
       // Ask the new user to confirm their email (needed before logging meetups). Sign-up still works if this fails.
       await sendEmailVerification(userCredential.user).catch((err) => console.error("Verification email failed:", err));
 
-      router.push("/tutorial");
+      router.replace("/tutorial");
     } catch (error) {
       signingUp.current = false;
+      setBusy(false);
       setFormError(authErrorText(error, "Sign-up failed. Please try again."));
     }
   };
@@ -273,8 +280,8 @@ export function SignUpForm({
                 <Input id="password" type="password" minLength={6} required />
               </div>
               <FormError text={formError} />
-              <Button type="submit" className="w-full">
-                Sign Up
+              <Button type="submit" className="w-full" disabled={busy}>
+                {busy ? "Signing up..." : "Sign Up"}
               </Button>
             </div>
             <div className="mt-4 text-center text-sm">
@@ -308,7 +315,7 @@ export default function PageProtected({ children }: PageProtectedProps) {
         setUser(currentUser);
       } else {
         setUser(null);
-        router.push('/sign-in');
+        router.replace('/sign-in');
       }
     });
 
