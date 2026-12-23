@@ -2,6 +2,9 @@
   "name": "congressional-app-challenge-25",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
@@ -42,6 +45,7 @@
     "typescript": "^5"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.14.7"
+    "@grpc/grpc-js": "^1.14.7",
+    "jose": "^5.10.0"
   }
 }
