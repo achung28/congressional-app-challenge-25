@@ -4,13 +4,13 @@ import { getFirestore } from "firebase/firestore";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBXyjDL1YFtjho68s5hmcUy4n_putgoXdU",
-  authDomain: "reverse-social-app.firebaseapp.com",
-  projectId: "reverse-social-app",
-  storageBucket: "reverse-social-app.firebasestorage.app",
-  messagingSenderId: "845141928150",
-  appId: "1:845141928150:web:49349b76cdd1a934500177",
-  measurementId: "G-RWXYKW5980"
+  apiKey: "AIzaSyBjkmPpx-njIyGIJKE1lghfz0mNt8g94i4",
+  authDomain: "unreeled-7a12a.firebaseapp.com",
+  projectId: "unreeled-7a12a",
+  storageBucket: "unreeled-7a12a.firebasestorage.app",
+  messagingSenderId: "582655841524",
+  appId: "1:582655841524:web:eb5c8a8319df0f91d83aa1",
+  measurementId: "G-DPJRP0JTGP"
 };
 
 // Initialize Firebase
