@@ -12,6 +12,9 @@ export function toJpeg(source: CanvasImageSource, width: number, height: number,
   canvas.height = Math.round(sh * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas not available");
+  // JPEG has no see-through parts: without this they turn black.
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(source, (width - sw) / 2, (height - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", 0.85);
 }

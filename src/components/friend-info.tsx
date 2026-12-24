@@ -1,12 +1,17 @@
 import { db } from "@/app/firebaseConfig";
-import { deleteDoc, doc, collection, query, where, getDocs, updateDoc, DocumentData, Query } from "firebase/firestore";
+import { doc, collection, query, where, getDocs, updateDoc } from "firebase/firestore";
 import Image from "next/image";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useGesture } from '@use-gesture/react';
 import { animated, useSpring } from '@react-spring/web';
 import MainContent from "./main-content";
 import { Button } from "./ui/button";
 import { apiFetch } from "@/lib/api";
+import { MEET_INTERVAL_ON, OLD_PHOTOS_NOTE, PHOTOS_ON } from "@/lib/features";
+import LoadProblem from "./load-problem";
+import { loadMeetups, type Meetup } from "@/lib/friend-data";
+import { closePanels } from "@/lib/panels";
+import { usePanel } from "@/lib/use-panel";
 
 type SuggestionData = {
   summary: string;
@@ -17,7 +22,6 @@ export default function FriendInfo({
   friendId,
   connectionId,
   streak,
-  meetups,
   onClose,
   currentUserId,
   onFriendRemoved,
@@ -27,7 +31,6 @@ export default function FriendInfo({
   friendId: string,
   connectionId: string,
   streak: number | undefined,
-  meetups: any[],
   onClose: () => void,
   currentUserId: string,
   onFriendRemoved: () => void,
@@ -37,17 +40,52 @@ export default function FriendInfo({
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
   const [{ y, scale }, api] = useSpring(() => ({ y: 0, scale: 1 }));
   const tapRef = useRef(0);
-  
+  const photoRef = useRef<HTMLDivElement>(null);
+  usePanel(zoomedImage !== null, () => {
+    // Back to the middle first: the next photo uses the same position.
+    api.start({ y: 0, scale: 1, immediate: true });
+    setZoomedImage(null);
+  }, photoRef);
+
+  // The newest 20 meetups load when the friend is opened, more with "Show more".
+  const [meetups, setMeetups] = useState<Meetup[] | null>(null);
+  const [nextPage, setNextPage] = useState<Awaited<ReturnType<typeof loadMeetups>>["next"]>(null);
+  const [loadingMeetups, setLoadingMeetups] = useState(true);
+  const [meetupsFailed, setMeetupsFailed] = useState(false);
+
+  const fetchMeetups = async () => {
+    setLoadingMeetups(true);
+    setMeetupsFailed(false);
+    try {
+      const page = await loadMeetups(connectionId, nextPage);
+      setMeetups((shown) => (nextPage && shown ? [...shown, ...page.meetups] : page.meetups));
+      setNextPage(page.next);
+    } catch (err) {
+      console.error("Error loading meetups:", err);
+      setMeetupsFailed(true);
+    } finally {
+      setLoadingMeetups(false);
+    }
+  };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchMeetups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionId]);
+
   const [suggestionData, setSuggestionData] = useState<SuggestionData | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
   const getMeetupIdeas = async () => {
+    if (!meetups) return;
     setIsGenerating(true);
     setSuggestionData(null);
     try {
       const data = await apiFetch<SuggestionData>('/api/generate-ideas', {
         friendName: friendUsername,
         meetups: meetups.slice(0, 20).map((m) => ({ caption: m.caption, timestamp: m.timestamp })),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
       if (data.summary && data.ideas) {
         setSuggestionData(data);
@@ -67,7 +105,7 @@ export default function FriendInfo({
       event.preventDefault();
 
       if (my > 100 && last) {
-        setZoomedImage(null);
+        closePanels();
         return;
       }
       api.start({ y: down ? my : 0, scale: down ? 0.95 : 1 });
@@ -84,43 +122,26 @@ export default function FriendInfo({
   const handleImageTap = () => {
     const now = Date.now();
     if (now - tapRef.current < 300) {
-      setZoomedImage(null);
+      closePanels();
     }
     tapRef.current = now;
   };
 
-  const deleteSubcollection = async (subcollectionRef: Query<unknown, DocumentData>) => {
-    const snapshot = await getDocs(subcollectionRef);
-    const deletePromises = snapshot.docs.map((docSnap) => deleteDoc(docSnap.ref));
-    await Promise.all(deletePromises);
-  };
-
   const handleRemoveFriend = async () => {
+    const maybePhotos = !!nextPage || meetups?.some((m) => m.selfie_url); // nextPage: older meetups that aren't loaded yet
     if (
       confirm(
-        "Are you sure? Removing a friend is permanent and deletes all data from the friendship."
+        `Are you sure? Removing a friend is permanent and deletes the friendship and your meetups together.${maybePhotos ? " " + OLD_PHOTOS_NOTE : ""}`
       )
     ) {
-      if (!currentUserId || !friendId || !connectionId) {
-        alert("Missing user or connection information.");
+      if (!currentUserId || !friendId) {
+        alert("Something went wrong. Please close this and try again.");
         return;
       }
 
       try {
-        const connectionRef = doc(db, "connections", connectionId);
-        const meetupsRef = collection(db, "connections", connectionId, "meetups");
-
-        // Recursively delete 'meetups' subcollection
-        await deleteSubcollection(meetupsRef);
-
-        // Delete the connection document
-        await deleteDoc(connectionRef);
-
-        // Delete friendship references for both users
-        await Promise.all([
-          deleteDoc(doc(db, `users/${currentUserId}/friends`, friendId)),
-          deleteDoc(doc(db, `users/${friendId}/friends`, currentUserId))
-        ]);
+        // The server removes the friendship for both of you. It also says ok when your friend was faster.
+        await apiFetch("/api/friends/remove", { friendId });
 
         onClose();
         onFriendRemoved();
@@ -208,7 +229,7 @@ export default function FriendInfo({
       <MainContent>
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-500 cursor-pointer bg-white bg-opacity-80 rounded-full w-10 h-10 flex items-center justify-center text-2xl shadow-lg hover:bg-opacity-100 transition"
+          className="fixed top-4 right-4 z-10 text-gray-500 cursor-pointer bg-white bg-opacity-80 rounded-full w-10 h-10 flex items-center justify-center text-2xl shadow-lg hover:bg-opacity-100 transition"
           aria-label="Close"
         >
           ✕
@@ -235,11 +256,12 @@ export default function FriendInfo({
         
         {/* AI Meetup Suggestions */}
         <div className="text-center my-4 p-4 border rounded-lg">
-          <Button onClick={getMeetupIdeas} disabled={isGenerating}>
+          <Button onClick={getMeetupIdeas} disabled={isGenerating || meetups === null} className="h-auto whitespace-normal">
             Suggest a Meetup Idea
           </Button>
+          <p className="mt-2 text-xs text-gray-600">Uses AI: your friend&apos;s name and the dates{PHOTOS_ON || meetups?.some((m) => m.caption) ? " and captions" : ""} of your meetups are sent to OpenAI.</p>
 
-          {isGenerating && <p className="mt-4 text-gray-500">Generating ideas...</p>}
+          {isGenerating && <p className="mt-4 text-gray-600">Generating ideas...</p>}
 
           {suggestionData && (
             <div className="mt-4 text-left">
@@ -257,90 +279,136 @@ export default function FriendInfo({
 
         <h3 className="text-lg font-semibold mt-4">Meetups</h3>
         <ul className="space-y-4">
-          {meetups.length === 0 ? (
-            <li className="text-gray-500 italic">No meetups yet.</li>
+          {meetups === null ? (
+            loadingMeetups && <li className="text-gray-600">Loading...</li>
+          ) : meetups.length === 0 ? (
+            <li className="text-gray-600 italic">No meetups yet.</li>
           ) : (
             meetups.map(meetup => (
               <li key={meetup.id} className="flex items-center bg-gray-50 rounded-lg p-3 shadow-sm">
+                {meetup.selfie_url ? (
+                <button
+                  type="button"
+                  aria-label={meetup.caption ? `Open selfie: ${meetup.caption}` : "Open selfie"}
+                  onClick={() => setZoomedImage(meetup.selfie_url ?? null)}
+                  className="shrink-0 mr-4 rounded-lg cursor-pointer"
+                >
+                  <Image
+                    src={meetup.selfie_url}
+                    alt=""
+                    width={64}
+                    height={64}
+                    className="w-16 h-16 rounded-lg object-cover border border-gray-200"
+                  />
+                </button>
+                ) : PHOTOS_ON && (
                 <Image
-                  src={meetup.selfie_url || "https://images.ctfassets.net/nnkxuzam4k38/49gp8M7icXzzcVLEld8xzL/6467d14e5d6769dedc8e8fd63f437e97/pure-white-background.jpg"}
-                  alt="Meetup Selfie"
+                  src={"https://images.ctfassets.net/nnkxuzam4k38/49gp8M7icXzzcVLEld8xzL/6467d14e5d6769dedc8e8fd63f437e97/pure-white-background.jpg"}
+                  alt=""
                   width={64}
                   height={64}
-                  onClick={() => setZoomedImage(meetup.selfie_url)}
-                  className="w-16 h-16 rounded-lg object-cover mr-4 border border-gray-200 cursor-pointer"
+                  className="w-16 h-16 rounded-lg object-cover mr-4 border border-gray-200"
                 />
-                <div>
-                  <p className="font-medium text-gray-800 mb-1">
-                    {meetup.caption || <span className="italic text-gray-400">No selfie taken</span>}
-                  </p>
+                )}
+                <div className="min-w-0">
+                  {(PHOTOS_ON || meetup.caption) && (
+                    <p className="font-medium text-gray-800 mb-1 [overflow-wrap:anywhere]">
+                      {meetup.caption || <span className="italic text-gray-600">No selfie taken</span>}
+                    </p>
+                  )}
                   <p className="text-sm text-gray-500">
                     <span className="font-semibold">Date:</span>{" "}
                     {meetup.timestamp
                       ? new Date(meetup.timestamp).toLocaleString()
-                      : <span className="italic text-gray-400">Unknown</span>}
+                      : <span className="italic text-gray-600">Unknown</span>}
                   </p>
                 </div>
               </li>
             ))
           )}
         </ul>
+        {meetupsFailed && (
+          <div className="mt-4">
+            <LoadProblem text="Couldn't load your meetups. Check your connection." onRetry={fetchMeetups} />
+          </div>
+        )}
+        {nextPage && !meetupsFailed && (
+          <Button variant="outline" onClick={fetchMeetups} disabled={loadingMeetups} className="mt-4 cursor-pointer">
+            {loadingMeetups ? "Loading..." : "Show more"}
+          </Button>
+        )}
 
         {/* Update Meet Interval Section */}
-        <div className="border p-4 rounded my-6 max-w-md mx-auto bg-gray-50 shadow">
-          {currentConnectionId && (
-            <>
-              <p className="mt-3 break-words"><strong>Connection ID:</strong> {currentConnectionId}</p>
-              <label className="block mt-2">
-                Meet Interval:{" "}
-                <input
-                  type="number"
-                  min={1}
-                  value={meetInterval ?? 1}
-                  onChange={(e) =>
-                    setMeetInterval(e.target.value === "" ? "" : Number(e.target.value))
-                  }
-                  className="border rounded px-2 py-1 w-24"
-                />
-              </label>
+        {MEET_INTERVAL_ON && (
+          <div className="border p-4 rounded my-6 max-w-md mx-auto bg-gray-50 shadow">
+            {currentConnectionId && (
+              <>
+                <p className="mt-3 break-words"><strong>Connection ID:</strong> {currentConnectionId}</p>
+                <label className="block mt-2">
+                  Meet Interval:{" "}
+                  <input
+                    type="number"
+                    min={1}
+                    value={meetInterval ?? 1}
+                    onChange={(e) =>
+                      setMeetInterval(e.target.value === "" ? "" : Number(e.target.value))
+                    }
+                    className="border rounded px-2 py-1 w-24"
+                  />
+                </label>
 
-              <button
-                onClick={updateMeetInterval}
-                disabled={loadingMeet}
-                className="bg-green-600 text-white px-4 py-2 rounded mt-3 cursor-pointer"
-              >
-                Update meetInterval
-              </button>
-            </>
-          )}
+                <button
+                  onClick={updateMeetInterval}
+                  disabled={loadingMeet}
+                  className="bg-green-700 text-white px-4 py-2 rounded mt-3 cursor-pointer"
+                >
+                  Update meetInterval
+                </button>
+              </>
+            )}
 
-          {message && (
-            <p className={`mt-3 text-sm ${message.toLowerCase().includes("failed") ? "text-red-600" : "text-green-600"}`}>
-              {message}
-            </p>
-          )}
-        </div>
+            {message && (
+              <p className={`mt-3 text-sm ${message.toLowerCase().includes("failed") ? "text-red-600" : "text-green-700"}`}>
+                {message}
+              </p>
+            )}
+          </div>
+        )}
 
         <button
           onClick={handleRemoveFriend}
-          className="mt-6 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded shadow cursor-pointer"
+          className="mt-6 bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded shadow cursor-pointer"
         >
           Remove Friend
         </button>
 
         {zoomedImage && (
           <div
-            className="fixed inset-0 bg-black bg-opacity-90 z-50 flex items-center justify-center flex-col"
+            ref={photoRef}
+            role="dialog"
+            aria-label="Selfie"
+            tabIndex={-1}
+            onClick={(e) => { if (e.target === e.currentTarget) closePanels(); }}
+            className="fixed inset-0 bg-black bg-opacity-90 z-50 pb-16 flex items-center justify-center flex-col outline-none"
             style={{ touchAction: 'none' }}
           >
+            <button
+              type="button"
+              onClick={() => closePanels()}
+              className="absolute top-2 right-2 z-10 bg-white text-gray-500 rounded-full w-10 h-10 flex items-center justify-center text-2xl cursor-pointer"
+              aria-label="Close"
+            >
+              ✕
+            </button>
             <p className="text-white text-sm mb-2">Double-tap or swipe down to exit</p>
             <animated.img
               {...bind()}
               onClick={handleImageTap}
               src={zoomedImage}
               alt="Zoomed Meetup"
+              draggable={false}
               style={{ y, scale }}
-              className="max-w-full max-h-full object-contain touch-zoom-pan"
+              className="max-w-full max-h-[calc(100dvh-8rem)] object-contain touch-zoom-pan"
             />
           </div>
         )}

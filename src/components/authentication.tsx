@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn, cleanDisplayName, MAX_DISPLAY_NAME } from "@/lib/utils"
-import { apiFetch, ApiError } from "@/lib/api"
+import { createProfile, profileErrorText, profileFound, profileMissing } from "@/lib/create-profile"
+import ChooseName from "@/components/choose-name"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -19,7 +20,7 @@ import Link from "next/link"
 import { User } from "firebase/auth";
 
 import { auth } from "@/app/firebaseConfig";
-import { createUserWithEmailAndPassword, updateProfile, signInWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, sendEmailVerification } from "firebase/auth";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail } from "firebase/auth";
 
 import { useRouter } from 'next/navigation';
 
@@ -44,7 +45,12 @@ function authErrorText(error: unknown, fallback: string): string {
       return "Couldn't reach the server. Check your connection and try again.";
     case "auth/user-disabled":
       return "This account has been turned off.";
+    case "auth/operation-not-allowed":
+    case "auth/configuration-not-found":
+      console.error("Email/Password sign-in is not switched on in Firebase:", code);
+      return "Signing in with email isn't switched on for UnReel yet.";
     default:
+      console.error("Sign-in or sign-up failed:", error);
       return fallback;
   }
 }
@@ -136,7 +142,7 @@ export function SignInForm({
                 <Input
                   id="email"
                   type="email"
-                  placeholder="m@example.com"
+                  placeholder="you@example.com"
                   required
                 />
               </div>
@@ -167,7 +173,7 @@ export function SignInForm({
             <div className="mt-4 text-center text-sm">
               Don&apos;t have an account?{" "}
               <Link href="/sign-up" className="underline underline-offset-4">
-                Sign up
+                Sign Up
               </Link>
             </div>
           </form>
@@ -196,6 +202,8 @@ export function SignUpForm({
   const signingUp = useRef(false);
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false); // stays on after a good sign-up, until the tutorial opens
+  // The login was made but the profile maybe not: the name form finishes the sign-up.
+  const [unfinished, setUnfinished] = useState<{ user: User; name: string; error: string } | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -222,20 +230,20 @@ export function SignUpForm({
     setBusy(true);
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      // The server creates the profile, so display names stay unique.
-      try {
-        await apiFetch("/api/profile", { displayName, create: true });
-      } catch (err) {
-        // Name taken (or the server failed): remove the half-made login so the same email can try again.
-        await userCredential.user.delete().catch(() => {});
-        signingUp.current = false;
-        setBusy(false);
-        setFormError(err instanceof ApiError ? err.message : "Sign-up failed. Please try again.");
+      const result = await createProfile(userCredential.user, displayName);
+      if (!result.ok) {
+        const error = profileErrorText(result.error);
+        // Name refused: remove the half-made login so the same email can try again. After any other error the
+        // profile may have been saved, so keep the login (without it the name would stay taken for good).
+        if (result.refused && await userCredential.user.delete().then(() => true, () => false)) {
+          signingUp.current = false;
+          setBusy(false);
+          setFormError(error);
+        } else {
+          setUnfinished({ user: userCredential.user, name: displayName, error });
+        }
         return;
       }
-      await updateProfile(userCredential.user, { displayName });
-      // Ask the new user to confirm their email (needed before logging meetups). Sign-up still works if this fails.
-      await sendEmailVerification(userCredential.user).catch((err) => console.error("Verification email failed:", err));
 
       router.replace("/tutorial");
     } catch (error) {
@@ -244,6 +252,8 @@ export function SignUpForm({
       setFormError(authErrorText(error, "Sign-up failed. Please try again."));
     }
   };
+
+  if (unfinished) return <ChooseName {...unfinished} onDone={() => router.replace("/tutorial")} />;
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
@@ -262,7 +272,7 @@ export function SignUpForm({
                 <Input
                   id="email"
                   type="email"
-                  placeholder="m@example.com"
+                  placeholder="you@example.com"
                   required
                 />
               </div>
@@ -307,20 +317,37 @@ interface PageProtectedProps {
 
 export default function PageProtected({ children }: PageProtectedProps) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [noProfile, setNoProfile] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       if (currentUser) {
         setUser(currentUser);
+        // The page shows right away; only a certain "there is no profile" changes it.
+        profileMissing(currentUser.uid).then((missing) => {
+          if (auth.currentUser?.uid === currentUser.uid) setNoProfile(missing);
+        });
       } else {
         setUser(null);
+        setNoProfile(false);
         router.replace('/sign-in');
       }
     });
 
     return () => unsubscribe();
   }, [router]);
+
+  // The sign-up may have been finished in another tab while the name form is open here.
+  useEffect(() => {
+    if (!noProfile) return;
+    const look = async () => {
+      const uid = auth.currentUser?.uid;
+      if (document.visibilityState === "visible" && uid && await profileFound(uid)) setNoProfile(false);
+    };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [noProfile]);
 
   if (user === undefined) {
     return (
@@ -332,6 +359,14 @@ export default function PageProtected({ children }: PageProtectedProps) {
 
   if (user === null) {
     return null; // briefly show nothing while redirecting
+  }
+
+  if (noProfile) {
+    return (
+      <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col justify-center p-6">
+        <ChooseName user={user} onDone={() => setNoProfile(false)} />
+      </div>
+    );
   }
 
   return <>{children(user)}</>;

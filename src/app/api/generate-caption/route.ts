@@ -2,11 +2,13 @@ import { NextResponse } from 'next/server';
 import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota, giveBackDailyQuota } from '@/lib/server/http';
 import { refundable } from '@/lib/server/refund';
 import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
+import { PHOTOS_ON } from '@/lib/features';
 
 const MAX_IMAGE_CHARS = 3_000_000; // about a 2 MB photo as a data URL
 
 // POST { imageUrl } → a one-line caption. Only the selfie just taken (data URL) or our own image host.
 export const POST = route(async (req) => {
+  if (!PHOTOS_ON) throw new HttpError(503, 'Photos are switched off for now.', 'photos-off');
   const user = await requireUser(req);
   requireVerifiedEmail(user);
   const { imageUrl } = await readJson(req);

@@ -1,17 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { auth } from "@/app/firebaseConfig";
 import {
   onAuthStateChanged,
   signOut,
   updateProfile,
-  User,
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
-  sendEmailVerification,
 } from "firebase/auth";
 import { apiFetch, ApiError } from "@/lib/api";
+import { deleteAccountCall } from "@/lib/delete-account";
+import { OLD_PHOTOS_NOTE } from "@/lib/features";
 import MainContent from "@/components/main-content";
+import ConfirmEmailBox from "@/components/confirm-email-box";
 import { Button } from "./ui/button";
 import { cleanDisplayName, MAX_DISPLAY_NAME } from "@/lib/utils";
 import Link from "next/link";
@@ -22,7 +23,7 @@ export default function SettingsComponent() {
   const [editingDisplayName, setEditingDisplayName] = useState(false);
   const [newDisplayName, setNewDisplayName] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [verifyMessage, setVerifyMessage] = useState("");
+  const deleteState = useRef({ lost: false });
   const [changingPassword, setChangingPassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -60,6 +61,8 @@ export default function SettingsComponent() {
       const credential = EmailAuthProvider.credential(current.email, currentPassword);
       await reauthenticateWithCredential(current, credential);
       await updatePassword(current, newPassword);
+      // A new password signs out every older sign-in, so sign in once more or the server refuses this phone.
+      await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email, newPassword)).catch(() => {});
       closePasswordForm();
       setPasswordMessage({ ok: true, text: "Password changed." });
     } catch (error) {
@@ -88,13 +91,13 @@ export default function SettingsComponent() {
 
   async function deleteAccount(uid: string) {
     if (!uid) return;
-    if (!confirm("Are you sure you want to delete your account? This action cannot be undone.")) return;
+    if (!confirm("Are you sure you want to delete your account? This action cannot be undone. " + OLD_PHOTOS_NOTE)) return;
     setDeleting(true);
     try {
       // The server deletes everything tied to the account: friendships, requests, meetups (with their
       // locations and selfies), the profile and the login itself.
-      await apiFetch("/api/account/delete", {});
-      alert("Your account and all related data have been permanently deleted.");
+      await deleteAccountCall(() => apiFetch("/api/account/delete", {}), deleteState.current);
+      alert("Your account and your UnReel data have been permanently deleted. " + OLD_PHOTOS_NOTE);
       await signOut(auth);
     } catch (error) {
       if (error instanceof ApiError && error.code === "requires-recent-login") {
@@ -109,32 +112,14 @@ export default function SettingsComponent() {
     }
   }
 
-  async function resendVerification() {
-    if (!auth.currentUser) return;
-    try {
-      await sendEmailVerification(auth.currentUser);
-      setVerifyMessage("Verification email sent. Check your inbox and spam folder.");
-    } catch {
-      setVerifyMessage("Couldn't send the email right now. Please try again in a few minutes.");
-    }
-  }
-
   return (
     <MainContent>
       <h1 className="text-xl font-bold mb-4">Settings</h1>
       {user ? (
         <div className="space-y-2">
           <div><b>Email:</b> {user.email}</div>
-          {!user.emailVerified && (
-            <div className="rounded border border-yellow-300 bg-yellow-50 p-2 text-sm">
-              Your email isn&apos;t verified yet.{" "}
-              <button type="button" className="underline cursor-pointer" onClick={resendVerification}>
-                Send the link again
-              </button>
-              {verifyMessage && <p role="status" className="mt-1">{verifyMessage}</p>}
-            </div>
-          )}
-          <div className="flex items-center space-x-2">
+          <ConfirmEmailBox inSettings />
+          <div className={`flex items-center gap-2${editingDisplayName ? " flex-wrap" : ""}`}>
             <b>Display Name:</b>
             {editingDisplayName ? (
               <>
@@ -144,20 +129,24 @@ export default function SettingsComponent() {
                   maxLength={MAX_DISPLAY_NAME}
                   aria-label="New display name"
                   onChange={(e) => setNewDisplayName(e.target.value)}
-                  className="border rounded px-1 py-0.5 text-sm"
+                  className="flex-1 min-w-40 border rounded px-1 py-0.5 text-sm"
                 />
                 <Button
                   size="sm"
                   onClick={async () => {
                     const name = cleanDisplayName(newDisplayName);
-                    if (name && user) {
+                    if (!name) {
+                      alert("Please enter a display name.");
+                      return;
+                    }
+                    if (user) {
                       try {
                         await apiFetch("/api/profile", { displayName: name });
                       } catch (err) {
                         alert(err instanceof ApiError ? err.message : "Couldn't change your name. Please try again.");
                         return;
                       }
-                      await updateProfile(user as User, { displayName: name }).catch(() => {});
+                      await updateProfile(auth.currentUser!, { displayName: name }).catch(() => {});
                       setUser({ ...user, displayName: name });
                       setNewDisplayName(name);
                       setEditingDisplayName(false);

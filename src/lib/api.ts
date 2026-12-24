@@ -1,5 +1,7 @@
 // Browser helper for our own API routes: sends the signed-in user's Firebase ID token.
+import { signOut } from "firebase/auth";
 import { auth } from "@/app/firebaseConfig";
+import { signedInCall } from "@/lib/signed-in-call";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public code?: string) {
@@ -11,8 +13,9 @@ export async function apiFetch<T = any>(path: string, body?: unknown): Promise<T
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) throw new ApiError("Please sign in again.", 401, "unauthenticated");
+  let token = "";
   const send = async (forceRefresh: boolean) => {
-    const token = await user.getIdToken(forceRefresh);
+    token = await user.getIdToken(forceRefresh);
     const res = await fetch(path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
@@ -21,9 +24,17 @@ export async function apiFetch<T = any>(path: string, body?: unknown): Promise<T
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { res, data: await res.json().catch(() => ({})) };
+    const data = await res.json().catch(() => ({}));
+    return { res, data, status: res.status, code: data.code };
   };
-  let { res, data } = await send(false);
+  // The server refuses this sign-in for good: sign out here too, then the page goes to Sign In.
+  const endSignIn = async () => {
+    if (auth.currentUser?.uid !== user.uid) return;
+    const now = await user.getIdToken().catch(() => token);
+    if (now === token) await signOut(auth); // another token: someone has just signed in again, for example with a new password
+  };
+  // Settings reads the 401 of a deletion itself: after a lost answer it means that the account is gone.
+  let { res, data } = path === "/api/account/delete" ? await send(false) : await signedInCall(send, endSignIn);
   if (res.status === 403 && data.code === "email-not-verified") {
     // The user may have just clicked the link in the email: get a fresh token that knows that.
     await user.reload();

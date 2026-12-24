@@ -4,6 +4,8 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import type { DocumentReference } from "firebase-admin/firestore";
 import type { DecodedIdToken } from "firebase-admin/auth";
 import { adminAuth, adminDb } from "./admin";
+import { checkIdToken } from "./token-check";
+import { hoursToNextUtcDay } from "./dates";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -30,14 +32,13 @@ export function route(fn: (req: Request) => Promise<Response>) {
 export async function requireUser(req: Request): Promise<DecodedIdToken> {
   const match = (req.headers.get("authorization") || "").match(/^Bearer (.+)$/);
   if (!match) throw new HttpError(401, "Please sign in again.", "unauthenticated");
-  try {
-    return await adminAuth().verifyIdToken(match[1]);
-  } catch {
-    throw new HttpError(401, "Please sign in again.", "unauthenticated");
-  }
+  // A missing or broken FIREBASE_SERVICE_ACCOUNT is thrown here and becomes a logged 500, not "sign in again".
+  const user = await checkIdToken(adminAuth(), match[1]);
+  if (!user) throw new HttpError(401, "Please sign in again.", "unauthenticated");
+  return user;
 }
 
-/** Logging meetups and using AI need a confirmed email (set REQUIRE_VERIFIED_EMAIL=false to switch off). */
+/** Logging meetups (scanning and showing the code), using AI and uploading photos need a confirmed email (set REQUIRE_VERIFIED_EMAIL=false to switch off). */
 export function requireVerifiedEmail(user: DecodedIdToken) {
   if (process.env.REQUIRE_VERIFIED_EMAIL === "false" || user.email_verified) return;
   throw new HttpError(
@@ -57,12 +58,15 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
 
 /** Counts one use of `bucket` for this user today and refuses once `limit` is reached. Returns the counter's document. */
 export async function useDailyQuota(uid: string, bucket: string, limit: number) {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Date().toISOString().slice(0, 10); // the UTC day, so the wait is given in hours
   const ref = adminDb().doc(`usage/${uid}_${bucket}_${day}`);
   await adminDb().runTransaction(async (t) => {
     const snap = await t.get(ref);
     const count = snap.exists ? Number(snap.get("count")) || 0 : 0;
-    if (count >= limit) throw new HttpError(429, "You've reached today's limit. Please try again tomorrow.", "quota");
+    if (count >= limit) {
+      const hours = hoursToNextUtcDay(Date.now());
+      throw new HttpError(429, `You've reached today's limit. Please try again in about ${hours} ${hours === 1 ? "hour" : "hours"}.`, "quota");
+    }
     t.set(
       ref,
       { uid, bucket, day, count: FieldValue.increment(1), expireAt: Timestamp.fromMillis(Date.now() + 3 * 86400000) },

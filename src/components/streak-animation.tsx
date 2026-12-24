@@ -21,7 +21,7 @@ function StreakAnimation({ streak }: StreakAnimationProps) {
 
 
   return (
-    <div>
+    <div className="w-fit">
       <AnimatedCounter value={counterValue} color="white" incrementColor="#FFA500" decrementColor="#FFA500" fontSize="40px" includeDecimals={false} />
     </div>
   );

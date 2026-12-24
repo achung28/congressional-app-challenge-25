@@ -9,17 +9,23 @@ import PageProtected from '@/components/authentication';
 import TopNavbar from "@/components/top-navbar";
 import BottomNavbar from '@/components/bottom-navbar';
 import SelfieCaptureModal from '@/components/SelfieCaptureModal';
+import ConfirmEmailBox from '@/components/confirm-email-box';
 
 import { auth, db } from '@/app/firebaseConfig';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, runTransaction } from 'firebase/firestore';
 import { apiFetch, ApiError } from '@/lib/api';
+import { PHOTOS_ON } from '@/lib/features';
+import { cameraStatusFor, firstStreakText, isLostAnswer, selfieState, sendWithRepeat, withTimeout, type CameraStatus } from '@/lib/scan';
 import Link from 'next/dist/client/link';
 import { Button } from '@/components/ui/button';
 import StreakAnimation from '@/components/streak-animation';
 import Image from 'next/image';
 
-type MeetUpResult = [boolean, string, number?, boolean?, string?, string?];
+// The last part: the streak that has just ended, or that the same code can be sent again (no answer from the server).
+type MeetUpResult = [boolean, string, number?, boolean?, string?, string?, { endedStreak?: number; resend?: boolean }?];
+
+const CAMERA_ERROR = "The camera couldn't start. Close other apps that use it and try again.";
 
 // Without a position, `denied` says why: true = location is off or not allowed, false = the phone didn't find it in time.
 function getPosition(): Promise<{ pos: GeolocationPosition | null; denied: boolean }> {
@@ -33,43 +39,50 @@ function getPosition(): Promise<{ pos: GeolocationPosition | null; denied: boole
   });
 }
 
-// The server checks the friend's signed QR code (who, when, where, used once), then works out streak and points.
+// The server checks the friend's signed QR code (who, when, where, once for each person), then works out streak and points.
 async function processMeetUp(code: string): Promise<MeetUpResult> {
   const { pos, denied } = await getPosition();
   if (!pos) {
     return [false, denied
-      ? "Location is needed to confirm a meetup. Please allow location and try again."
-      : "We couldn't find your location in time. Please try again."];
+      ? "Meetup not logged. Location is needed to confirm a meetup. Please allow location and try again."
+      : "Meetup not logged. We couldn't find your location in time. Please try again."];
   }
   try {
-    const res = await apiFetch<{ streak: number; streakIncreased: boolean; connectionId: string; meetupId: string }>(
+    const res = await sendWithRepeat(() => apiFetch<{ streak: number; streakIncreased: boolean; connectionId: string; meetupId: string; endedStreak?: number }>(
       '/api/meetups',
       {
         token: code,
         lat: pos.coords.latitude,
         lon: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
         tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
-    );
-    return [true, "Success", res.streak, res.streakIncreased, res.connectionId, res.meetupId];
+    ).then((data) => {
+      if (!data.meetupId) throw new Error('The answer was cut off');
+      return data;
+    }), 15000);
+    return [true, "Success", res.streak, res.streakIncreased, res.connectionId, res.meetupId, { endedStreak: res.endedStreak }];
   } catch (err) {
-    return [false, err instanceof ApiError ? err.message : "Couldn't reach the server. Please try again."];
+    if (err instanceof ApiError && !isLostAnswer(err)) return [false, `Meetup not logged. ${err.message}`];
+    return [false, "The server didn't answer, so we can't tell if the meetup was logged. Check your connection and try again.",
+      undefined, undefined, undefined, undefined, { resend: true }];
   }
 }
 
-function QrScannerComponent() {
+function QrScannerComponent({ paused, error, setError }: { paused: boolean; error: string; setError: (text: string) => void }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [scannedData, setScannedData] = useState<string>('');
-  const [error, setError] = useState<string>('');
   const [processMeetUpSuccess, setProcessMeetUpSuccess] = useState<MeetUpResult | null>(null);
   const scannerRef = useRef<QrScanner | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const hasScanned = useRef(false);
   const [showSelfieModal, setShowSelfieModal] = useState(false);
-  const [showStreak, setShowStreak] = useState(false)
+  const [showStreak, setShowStreak] = useState(!PHOTOS_ON) // without photos the streak comes right after the scan
   const showResultPanel = processMeetUpSuccess !== null || scannedData !== '';
 
   useEffect(() => {
+    // Off while a panel covers the picture. After a scan the camera stays off and the result stays.
+    if (paused || hasScanned.current) return;
     let left = false;
     const startScanner = async () => {
       try {
@@ -80,6 +93,10 @@ function QrScannerComponent() {
           return;
         }
         streamRef.current = stream;
+        setError('');
+        // Another app took the camera. Our own stop() doesn't send this event.
+        const track = stream.getVideoTracks()[0];
+        if (track) track.onended = () => { if (!left && !hasScanned.current) setError(CAMERA_ERROR); };
 
         if (videoRef.current && streamRef.current) {
           videoRef.current.srcObject = streamRef.current;
@@ -87,7 +104,7 @@ function QrScannerComponent() {
           scannerRef.current = new QrScanner(
             videoRef.current,
             (result) => {
-              if (!hasScanned.current) {
+              if (!left && !hasScanned.current) {
                 hasScanned.current = true;
                 setScannedData(result.data);
                 processMeetUp(result.data).then(setProcessMeetUpSuccess);
@@ -106,8 +123,9 @@ function QrScannerComponent() {
           scannerRef.current.start().catch((err) => { if (!left) console.error('Could not start the scanner', err); });
         }
       } catch (err) {
+        if (left) return;
         console.error('Could not start the camera', err);
-        setError("The camera couldn't start. Close other apps that use it and try again.");
+        setError(CAMERA_ERROR);
       }
     };
 
@@ -121,11 +139,12 @@ function QrScannerComponent() {
         streamRef.current.getTracks().forEach(track => track.stop());
       }
     };
-  }, []);
+  }, [paused, setError]);
 
   return (
-    <div className="relative w-screen h-[calc(100vh-4rem)] bg-black">
+    <div className="relative w-screen h-[calc(100dvh-4rem)] bg-black">
       <video
+        key={paused ? 'off' : 'on'} // a fresh one after a pause: the old scanner turns its own video off a moment later
         ref={videoRef}
         className={`absolute top-0 left-0 w-full h-full object-cover`}
         autoPlay
@@ -134,7 +153,7 @@ function QrScannerComponent() {
       />
       {/* At the top, so a friend can still scan your own code below it. */}
       {error && (
-        <div className="absolute inset-x-0 top-16 z-21 flex justify-center text-center p-4">
+        <div className="absolute inset-x-0 low:right-36 top-16 z-21 flex justify-center text-center p-4">
           <div className="bg-red-600 bg-opacity-80 p-4 rounded text-white text-lg mt-4">
             ⚠️ Error: {error}
             <br />
@@ -159,7 +178,7 @@ function QrScannerComponent() {
               )}
 
               {scannedData && !processMeetUpSuccess && (
-                <div className="bg-green-600 bg-opacity-80 p-4 rounded text-white text-lg">
+                <div className="bg-green-700 bg-opacity-80 p-4 rounded text-white text-lg">
                   ✅ Scanned, checking...
                 </div>
               )}
@@ -182,13 +201,15 @@ function QrScannerComponent() {
                   ) : (
                     <>
                       {(processMeetUpSuccess[2] === 1) ? (
-                        <p>Log another meetup in a day or the set interval to start a streak</p>
+                        <p>{firstStreakText(processMeetUpSuccess[3], processMeetUpSuccess[6]?.endedStreak)}</p>
                       ) : (
                         <>
                           Streak: <br />
+                          <div className="flex items-center justify-center gap-2">
                           {processMeetUpSuccess[3] ? (<StreakAnimation streak={((processMeetUpSuccess[2] ?? 0) - 1)}></StreakAnimation>) : (<p>{processMeetUpSuccess[2]} (Streak not increased)</p>)}
                           <Image src="https://media2.giphy.com/media/v1.Y2lkPTZjMDliOTUyM2JpaHBvdnJoaXZkMGJsMWZrb2N5a3p2eXptdHF5N252a2FjNnR6ZiZlcD12MV9zdGlja2Vyc19zZWFyY2gmY3Q9ZQ/J2awouDsf23R2vo2p5/source.gif" width={24} height={24} alt='GIF of flame' />
-                          {(processMeetUpSuccess[2] === 2) && (<p>Log another meetup within the set interval to grow your streak</p>)}
+                          </div>
+                          {(processMeetUpSuccess[2] === 2) && (<p>Meet again tomorrow to grow your streak.</p>)}
                           {/* TODO: add sharing streaks (need to generate like an image of the streak like duolingo) */}
                         </>
                       )}
@@ -200,10 +221,14 @@ function QrScannerComponent() {
               )}
 
               {(processMeetUpSuccess && processMeetUpSuccess[0] === false) && (
-                <div className="bg-yellow-600 bg-opacity-80 p-4 rounded text-white text-lg mt-4">
-                  ❌ Meetup failed. Please try again. {processMeetUpSuccess[1]}
+                <div className="bg-yellow-800 bg-opacity-80 p-4 rounded text-white text-lg mt-4">
+                  ❌ {processMeetUpSuccess[1]}
                   <br />
-                  <Button onClick={() => { window.location.reload() }}>Try again</Button>
+                  {processMeetUpSuccess[6]?.resend ? (
+                    <Button onClick={() => { setProcessMeetUpSuccess(null); processMeetUp(scannedData).then(setProcessMeetUpSuccess); }}>Try again</Button>
+                  ) : (
+                    <Button onClick={() => { window.location.reload() }}>Scan again</Button>
+                  )}
                 </div>
               )}
 
@@ -211,10 +236,9 @@ function QrScannerComponent() {
               {showSelfieModal && (
                 <SelfieCaptureModal
                   onClose={() => setShowSelfieModal(false)}
-                  onUpload={(imgUrl, caption) => {
+                  onUpload={async (imgUrl, caption, isCancelled) => {
                     if (!processMeetUpSuccess || !processMeetUpSuccess[4] || !processMeetUpSuccess[5]) {
-                      console.error("No connection ID or meetup ID available for selfie upload");
-                      return;
+                      throw new Error("No connection ID or meetup ID available for selfie upload");
                     }
                     const meetupDocRef = doc(
                       db,
@@ -223,14 +247,19 @@ function QrScannerComponent() {
                       "meetups",
                       processMeetUpSuccess[5] as string
                     );
-                    setDoc(
-                      meetupDocRef,
-                      {
-                        selfie_url: imgUrl,
-                        caption,
-                      },
-                      { merge: true }
-                    );
+                    // A transaction, because a setDoc that waits for the line could still save the photo after the X.
+                    let gaveUp = false;
+                    try {
+                      await withTimeout(runTransaction(db, async (t) => {
+                        const state = selfieState((await t.get(meetupDocRef)).get("selfie_url"), imgUrl);
+                        if (gaveUp || isCancelled()) throw new Error("The selfie is not wanted any more");
+                        if (state === 'saved') return; // by the try before, whose answer came too late
+                        if (state === 'taken') throw new ApiError("This meetup already has a selfie.", 409, "has-selfie");
+                        t.update(meetupDocRef, { selfie_url: imgUrl, caption });
+                      }), 10000);
+                    } finally {
+                      gaveUp = true;
+                    }
 
                     setShowStreak(true)
                   }}
@@ -248,7 +277,7 @@ function QrScannerComponent() {
 export default function QrScanPage() {
   const [signedIn, setSignedIn] = useState(false);
   const [checkingCamera, setCheckingCamera] = useState(true);
-  const [cameraPermission, setCameraPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown');
+  const [cameraPermission, setCameraPermission] = useState<CameraStatus>('unknown');
   const [geoPermission, setGeoPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown');
   const [expanded, setExpanded] = useState(false);
   const [qrSize, setQrSize] = useState<number | null>(null);
@@ -256,9 +285,16 @@ export default function QrScanPage() {
   const [qrNotice, setQrNotice] = useState<string>('');
   const [permissionsChecked, setPermissionsChecked] = useState(false);
   const [firstPermissionCheck, setFirstPermissionCheck] = useState(true);
+  const [askingFirstTime, setAskingFirstTime] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  // Without a camera only scanning is off: a friend can still scan your code.
+  const noCamera = cameraPermission === 'none' || cameraPermission === 'unsupported';
+  // After a refusal the browser normally doesn't ask again, so show where to switch it on.
+  const showHelp = !firstPermissionCheck || cameraPermission === 'denied' || geoPermission === 'denied';
   const showPermissionPopup =
     permissionsChecked &&
-    (cameraPermission !== 'granted' || (geoPermission !== 'granted' && geoPermission !== 'prompt'));
+    ((cameraPermission !== 'granted' && !noCamera) || (geoPermission !== 'granted' && geoPermission !== 'prompt'));
   // Some phones refuse a second camera, so the scanner waits until the check below has turned its camera off.
   const showScanner = !checkingCamera && cameraPermission === 'granted' && !showPermissionPopup;
 
@@ -266,7 +302,7 @@ export default function QrScanPage() {
   useEffect(() => onAuthStateChanged(auth, (user) => setSignedIn(!!user)), []);
 
   const checkPermissions = async () => {
-    let cameraStatus: 'granted' | 'denied' | 'prompt' | 'unknown' = 'unknown';
+    let cameraStatus: CameraStatus = 'unknown';
     let geoStatus: 'granted' | 'denied' | 'prompt' | 'unknown' = 'unknown';
 
     // Camera
@@ -275,13 +311,7 @@ export default function QrScanPage() {
       stream.getTracks().forEach((track) => track.stop());
       cameraStatus = 'granted';
     } catch (err: any) {
-      if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
-        cameraStatus = 'denied';
-      } else if (err && err.name === 'NotReadableError') {
-        cameraStatus = 'granted'; // allowed, but in use by another app: the scanner says so
-      } else {
-        cameraStatus = 'prompt';
-      }
+      cameraStatus = cameraStatusFor(err?.name, !!navigator.mediaDevices?.getUserMedia);
     }
     setCameraPermission(cameraStatus);
     setCheckingCamera(false);
@@ -323,12 +353,13 @@ export default function QrScanPage() {
     if (typeof navigator !== 'undefined' && navigator.permissions) {
       navigator.permissions.query({ name: 'camera' as PermissionName }).then((perm) => {
         cameraPerm = perm;
-        perm.onchange = () => setCameraPermission(perm.state);
-      });
+        setAskingFirstTime(perm.state === 'prompt');
+        perm.onchange = () => setCameraPermission((now) => (now === 'none' || now === 'unsupported' ? now : perm.state));
+      }).catch(() => {}); // some browsers don't know the camera here
       navigator.permissions.query({ name: 'geolocation' as PermissionName }).then((perm) => {
         geoPerm = perm;
         perm.onchange = () => setGeoPermission(perm.state);
-      });
+      }).catch(() => {});
     }
     return () => {
       if (cameraPerm) cameraPerm.onchange = null;
@@ -338,14 +369,15 @@ export default function QrScanPage() {
 
   useEffect(() => {
     const updateSize = () => {
-      setQrSize(Math.min(window.innerWidth * 0.75, window.innerHeight * 0.75));
+      // 160 = the two bars and the line above the code.
+      setQrSize(Math.max(100, Math.min(window.innerWidth * 0.75, window.innerHeight - 160)));
     };
     updateSize();
     window.addEventListener('resize', updateSize);
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
-  // Show a signed QR code that the server refreshes every 10 seconds (each code works for 30 seconds, once).
+  // Show a signed QR code that the server refreshes every 10 seconds (each code works for 30 seconds, once for each friend).
   // Without a new code, the last one goes away when it is 20 seconds old: the friend's phone may need the other 10.
   useEffect(() => {
     if (!signedIn || showPermissionPopup) return;
@@ -366,6 +398,7 @@ export default function QrScanPage() {
         const { token } = await apiFetch<{ token: string }>('/api/qr-token', {
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
         });
         if (!isMounted || askedAt < shownAskedAt) return; // an older answer that came in late
         shownAskedAt = askedAt;
@@ -395,10 +428,10 @@ export default function QrScanPage() {
       {(user) => {
         return (
           <>
-            <TopNavbar />
+            <TopNavbar onPanelChange={setPanelOpen} />
             {showPermissionPopup && (
-              <div className="fixed inset-0 z-49 flex flex-col items-center justify-center bg-black bg-opacity-90">
-                <div className="bg-white rounded-lg shadow-lg p-8 max-w-sm w-full flex flex-col items-center">
+              <div className="fixed inset-x-0 top-0 bottom-16 z-39 flex flex-col overflow-y-auto pt-18 pb-2 bg-black bg-opacity-90">
+                <div className="m-auto bg-white rounded-lg shadow-lg p-8 max-w-sm w-full flex flex-col items-center">
                   <h2 className="text-xl font-bold mb-4 text-center">Permissions Required</h2>
                   <p className="mb-4 text-gray-700 text-center">
                     This app needs access to your <b>camera</b> to scan your friend's QR code, and your <b>location</b> to verify you are together for a meetup.
@@ -410,7 +443,7 @@ export default function QrScanPage() {
                       ) : (
                         <span className="text-red-600 mr-2">❌</span>
                       )}
-                      <span>Camera Permission</span>
+                      <span>{noCamera ? 'No camera found' : 'Camera Permission'}</span>
                     </li>
                     <li className="flex items-center">
                       {geoPermission === 'granted' || geoPermission === 'prompt' ? (
@@ -421,20 +454,38 @@ export default function QrScanPage() {
                       <span>Location Permission</span>
                     </li>
                   </ul>
-                  {firstPermissionCheck ? (<p className='text-gray-700 text-center mb-4'>Please grant the required permissions in the following popups to continue.</p>) : (<Link href="https://www.computerhope.com/issues/ch002358.htm" target="_blank" className='text-blue-600 hover:underline mb-4'>How to enable permissions manually</Link>)}
+                  {!showHelp ? (<p className='text-gray-700 text-center mb-4'>Please grant the required permissions in the following popups to continue.</p>) : (<Link href="https://www.computerhope.com/issues/ch002358.htm" target="_blank" className='text-blue-600 hover:underline mb-4'>How to enable permissions manually</Link>)}
                   <button
                     className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2 rounded transition cursor-pointer"
                     onClick={() => { setFirstPermissionCheck(false); setCheckingCamera(true); checkPermissions(); }}
                   >
-                    {firstPermissionCheck ? 'Ok' : 'Check again'}
+                    {!showHelp ? 'Ok' : 'Check again'}
                   </button>
                 </div>
               </div>
             )}
-            <div className="relative w-full h-[calc(100vh-4rem)] overflow-hidden bg-black">
-              {showScanner && <QrScannerComponent />}
+            <div className="relative w-full h-[calc(100dvh-4rem)] overflow-hidden bg-black">
+              {showScanner && <QrScannerComponent paused={panelOpen} error={cameraError} setError={setCameraError} />}
+              {/* Notices at the top, one below the other. On a phone on its side the code is to the right of them. */}
+              <div className="absolute inset-x-0 low:right-36 top-18 z-20 flex flex-col items-center gap-2 px-4">
+                {(noCamera || (askingFirstTime && !permissionsChecked)) && (
+                  <p className="bg-white rounded p-3 max-w-sm text-sm text-center text-black">
+                    {cameraPermission === 'none'
+                      ? 'No camera found here. Your friend can still scan your code.'
+                      : cameraPermission === 'unsupported'
+                        ? "This browser can't use the camera. Open UnReel in Safari or Chrome. Your friend can still scan your code."
+                        : "UnReel needs your camera to scan your friend's code and your location to check that you are together."}
+                  </p>
+                )}
+                {/* The camera error needs this place first. */}
+                {!(showScanner && cameraError) && <ConfirmEmailBox className="w-full max-w-md" />}
+              </div>
               {expanded && qrSize !== null ? (
-                <div
+                <button
+                  type="button"
+                  autoFocus
+                  aria-expanded={true}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setExpanded(false); }}
                   className="fixed inset-0 z-25 flex flex-col items-center justify-center bg-black bg-opacity-80 cursor-pointer"
                   onClick={() => setExpanded(false)}
                 >
@@ -449,10 +500,12 @@ export default function QrScanPage() {
                       />
                     )}
                   </div>
-                </div>
+                </button>
               ) : (
-                <div
-                  className="absolute bottom-5 left-1/2 transform -translate-x-1/2 z-20 cursor-pointer flex flex-col items-center"
+                <button
+                  type="button"
+                  aria-expanded={false}
+                  className="absolute bottom-5 left-1/2 transform -translate-x-1/2 low:left-auto low:right-4 low:translate-x-0 z-20 cursor-pointer flex flex-col items-center"
                   onClick={() => setExpanded(true)}
                 >
                   <span className="mb-1 text-white font-semibold drop-shadow-md">Your QR code</span>
@@ -463,7 +516,7 @@ export default function QrScanPage() {
                       <QRCode text={qrText} width={100} />
                     )}
                   </div>
-                </div>
+                </button>
               )}
             </div>
             <BottomNavbar />

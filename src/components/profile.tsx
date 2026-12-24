@@ -1,36 +1,43 @@
 import { useEffect, useState } from "react";
 import { auth } from "@/app/firebaseConfig";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, User } from "firebase/auth";
 import { doc, updateDoc, getDoc } from "firebase/firestore";
 
 import MainContent from "@/components/main-content";
 import Image from "next/image";
+import { Button } from "@/components/ui/button";
 import { fileToJpeg, uploadPhoto } from "@/lib/photos";
+import { PHOTOS_ON } from "@/lib/features";
 
 import { db } from "@/app/firebaseConfig";
 
 export default function ProfileComponent() {
   const [user, setUser] = useState<any>(null);
+  const [failed, setFailed] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
+  // Points and picture come from Firestore. Without them show a message, never "Points: 0".
+  async function load(u: User) {
+    setFailed(false);
+    try {
+      const userDocSnap = await getDoc(doc(db, "users", u.uid));
+      if (userDocSnap.exists()) {
+        setUser({
+          ...u,
+          ...userDocSnap.data(),
+        });
+      } else {
+        setFailed(true);
+      }
+    } catch {
+      setFailed(true);
+    }
+  }
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
       if (u) {
-        // Fetch additional user data from Firestore
-        try {
-          const userDocRef = doc(db, "users", u.uid);
-          const userDocSnap = await getDoc(userDocRef);
-          if (userDocSnap.exists()) {
-            setUser({
-              ...u,
-              ...userDocSnap.data(),
-            });
-          } else {
-            setUser(u);
-          }
-        } catch (error) {
-          setUser(u);
-        }
+        load(u);
       } else {
         setUser(null);
       }
@@ -53,7 +60,7 @@ export default function ProfileComponent() {
               height={64}
               className="w-24 h-24 rounded-full border mt-2 object-cover object-center"
             />
-            <label className="mt-2 inline-flex cursor-pointer items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 has-[:disabled]:opacity-50">
+            {PHOTOS_ON && <label className="mt-2 inline-flex cursor-pointer items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 has-[:disabled]:opacity-50">
               {uploadingAvatar ? "Uploading..." : "Change photo"}
               <input
                 type="file"
@@ -76,9 +83,14 @@ export default function ProfileComponent() {
                   }
                 }}
               />
-            </label>
+            </label>}
           </div>
           {/* Add more fields if needed */}
+        </div>
+      ) : failed ? (
+        <div className="space-y-2">
+          <p role="alert">Couldn&apos;t load your profile. Check your connection.</p>
+          <Button onClick={() => { if (auth.currentUser) load(auth.currentUser); }}>Try again</Button>
         </div>
       ) : (
         <div>Loading profile...</div>

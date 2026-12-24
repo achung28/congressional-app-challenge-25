@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { HttpError, readJson, requireUser, requireVerifiedEmail, route, useDailyQuota, giveBackDailyQuota } from '@/lib/server/http';
 import { refundable } from '@/lib/server/refund';
 import { AI_DAILY_LIMIT, aiError, aiOptions, openai } from '@/lib/server/openai';
+import { safeTimeZone } from '@/lib/server/dates';
 
-// POST { friendName, meetups } → meetup ideas. Signed-in users only, with a daily limit.
+// POST { friendName, meetups, tz } → meetup ideas. Signed-in users only, with a daily limit.
 export const POST = route(async (req) => {
   const user = await requireUser(req);
   requireVerifiedEmail(user);
@@ -20,14 +21,15 @@ export const POST = route(async (req) => {
 
   try {
 
-    const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    const timeZone = safeTimeZone(body.tz); // the user's own day, not the server's
+    const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone });
 
     let history = "Here are the last 20 meetups:\n";
     if (meetups.length > 0) {
       history += meetups
         .map((m: { caption: string; timestamp: number }) => {
-          const date = new Date(m.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-          return `- ${date}: ${m.caption || "No caption"}`;
+          const date = new Date(m.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone });
+          return m.caption ? `- ${date}: ${m.caption}` : `- ${date}`;
         })
         .join('\n');
     } else {
@@ -42,6 +44,7 @@ export const POST = route(async (req) => {
           content: `You are a helpful and creative friend, suggesting activities for a user and their friend, ${friendName}. Your goal is to foster their real-world friendship.
 - Today's date is ${today}.
 - Analyze their past meetups to find patterns (e.g., "You seem to enjoy hiking," "You often grab coffee").
+- Some meetups only have a date. Never guess what they did on those days.
 - Return a JSON object with two keys: "summary" and "ideas".
 - The "summary" should be a short, friendly, 1-2 sentence analysis of their meetup history.
 - The "ideas" should be an array of three unique and actionable suggestion strings.

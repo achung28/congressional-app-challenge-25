@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant low (@media (max-height: 480px) and (min-width: 560px)); /* a phone on its side */
 
 @theme inline {
   --color-background: var(--background);

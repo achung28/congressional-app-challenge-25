@@ -36,3 +36,41 @@ export function startOfDay(key: string, tz: string): number {
   const first = guess - offsetMs(guess, tz);
   return guess - offsetMs(first, tz);
 }
+
+/** When a streak runs out: at the end of the day after `lastDay` or after today, whichever is later, in this time zone. */
+export function streakEnd(lastDay: string, now: number, tz: string): number {
+  const today = dayKey(now, tz);
+  return startOfDay(addDays(lastDay > today ? lastDay : today, 2), tz);
+}
+
+/** Full hours (rounded up, 1 to 24) until the daily limits start again at midnight UTC. */
+export function hoursToNextUtcDay(ms: number): number {
+  return Math.ceil((86400000 - (ms % 86400000)) / 3600000);
+}
+
+/**
+ * What a meetup at `now` in time zone `tz` does to the streak of two friends.
+ * `lastDay` is the local day that was counted last, `lastMs` the time of the last meetup. Today is compared with the later
+ * of `lastDay` and the day of `lastMs` in this time zone: another time zone never counts one day twice, and a flight never
+ * loses a day. first = nothing to compare with yet; same = that day is counted already; up = the next day; restart = later.
+ */
+// Where the day that was counted last for two people stays after they removed each other.
+export const pairDayPath = (a: string, b: string) => `pairDays/${[a, b].sort().join("_")}`;
+
+// The counted day a new connection starts with: only a day that isn't over yet, so removing each other
+// and starting again can't make the same day count twice. A later day starts from zero, as before.
+export function dayBeforeRemoval(pairDay: unknown, now: number, tz: string): string | undefined {
+  return typeof pairDay === "string" && pairDay >= dayKey(now, tz) ? pairDay : undefined;
+}
+
+export function nextStreak(before: { streak?: number; lastDay?: string; lastMs?: number }, now: number, tz: string) {
+  const { streak, lastDay, lastMs } = before;
+  const today = dayKey(now, tz);
+  const lastHere = lastMs === undefined ? "" : dayKey(lastMs, tz);
+  const last = lastDay && lastDay > lastHere ? lastDay : lastHere;
+  if (!last) return { change: "first" as const, streak: 1, lastDay: today };
+  // lastDay only moves when a day is counted, and never back.
+  if (today <= last) return { change: "same" as const, streak: streak ?? 1, lastDay: lastDay || last };
+  if (today === addDays(last, 1)) return { change: "up" as const, streak: streak === undefined ? 2 : streak + 1, lastDay: today };
+  return { change: "restart" as const, streak: 1, lastDay: today, endedStreak: streak !== undefined && streak > 1 ? streak : undefined };
+}

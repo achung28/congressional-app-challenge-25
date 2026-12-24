@@ -1,7 +1,7 @@
 // Run: npm test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coord, geoMask, uncoord } from "../src/lib/server/qr-geo.ts";
+import { allowedDistance, cleanAccuracy, coord, geoMask, uncoord } from "../src/lib/server/qr-geo.ts";
 
 const places = [51.50073, -0.12463, -33.8568, 151.2153, 0, 90, -90, 180, -180];
 const nonces = Array.from({ length: 500 }, (_, i) => `one-time-${i}`);
@@ -26,4 +26,18 @@ test("nobody can read the place from the code without the secret", () => {
 test("the same place looks different in every code", () => {
   for (const n of nonces) assert.notEqual(...geoMask("secret", n)); // latitude and longitude each get their own number
   assert.equal(new Set(nonces.map((n) => coord(geoMask("secret", n)[0], 51.50073))).size, nonces.length);
+});
+
+test("two phones may be 100 m apart plus the roughness of both, 250 m at most", () => {
+  assert.equal(allowedDistance(0, 0), 100);
+  assert.equal(allowedDistance(20, 35), 155);
+  assert.equal(allowedDistance(150, 0), 250);
+  assert.equal(allowedDistance(900, 1000), 250);
+});
+
+test("a missing, odd or huge accuracy never gives more room than it should", () => {
+  for (const x of [undefined, null, "80", NaN, Infinity, -5, 0, {}]) assert.equal(cleanAccuracy(x), 0);
+  assert.equal(cleanAccuracy(12.4), 12);
+  assert.equal(cleanAccuracy(65000), 1000);
+  assert.equal(cleanAccuracy(parseInt("", 36)), 0);
 });

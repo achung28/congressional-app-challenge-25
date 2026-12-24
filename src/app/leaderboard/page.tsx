@@ -7,26 +7,28 @@ import TopNavbar from "@/components/top-navbar";
 import BottomNavbar from "@/components/bottom-navbar";
 import MainContent from "@/components/main-content";
 
+import LoadProblem from "@/components/load-problem";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useEffect, useState } from "react";
 
 interface UserData {
-  id: string;
   displayName: string;
   points: number;
   avatar: string;
+  isMe: boolean;
 }
 
 type StreakEntry = {
-  id: string;
   userA: UserData;
   userB: UserData;
   streak: number;
 };
 
 export default function Leaderboard() {
-  const [users, setUsers] = useState<UserData[]>([]);
+  const [users, setUsers] = useState<UserData[] | null>(null);
   const [topStreaks, setTopStreaks] = useState<StreakEntry[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // The server builds the leaderboard: names, avatars and scores only, live streaks only.
   useEffect(() => {
@@ -40,30 +42,49 @@ export default function Leaderboard() {
       .catch((err) => {
         if (!active) return; // left the page while it was loading
         // Signed out: the page sends you to sign in, nothing to report.
-        if (!(err instanceof ApiError && err.status === 401)) console.error("Failed to load leaderboard", err);
-        setTopStreaks([]);
+        if (err instanceof ApiError && err.status === 401) return;
+        console.error("Failed to load leaderboard", err);
+        setFailed(true);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
+
+  const tryAgain = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
+
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener("online", tryAgain);
+    return () => window.removeEventListener("online", tryAgain);
+  }, [failed]);
 
   return (
     <PageProtected>
-      {(user) => {
+      {() => {
         return (
           <>
             <TopNavbar />
             <MainContent>
-              <h1 className="text-2xl font-bold mb-2">🏆 Leaderboards</h1>
+              <h1 className="text-2xl font-bold mb-2">🏆 Leaderboard</h1>
+              {failed ? (
+                <LoadProblem text="Couldn't load the leaderboard. Check your connection." onRetry={tryAgain} />
+              ) : (<>
               <div>
                 <p className="mb-4 text-gray-600">Top 10 users of all time</p>
                 <ol className="space-y-2">
-                  {users.map((u, index) => {
-                    const isCurrentUser = u.id === user.uid;
+                  {users === null ? (
+                    <li>Loading...</li>
+                  ) : users.length === 0 ? (
+                    <li>No points yet.</li>
+                  ) : users.map((u, index) => {
+                    const isCurrentUser = u.isMe;
                     return (
                       <li
-                        key={u.id}
+                        key={index}
                         className={`rounded-lg shadow px-4 py-3 flex items-center justify-between ${isCurrentUser
                           ? "bg-yellow-100 border border-yellow-300"
                           : "bg-white"
@@ -84,12 +105,12 @@ export default function Leaderboard() {
                             {u.displayName}
                           </span>
                           {isCurrentUser && (
-                              <span className="shrink-0 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
+                              <span className="shrink-0 text-xs font-semibold text-yellow-800 bg-yellow-200 px-2 py-0.5 rounded-full">
                                 You
                               </span>
                             )}
                         </div>
-                        <span className="text-orange-500 font-bold shrink-0 ml-3">
+                        <span className="text-orange-700 font-bold shrink-0 ml-3">
                           {u.points} pts
                         </span>
                       </li>
@@ -106,12 +127,12 @@ export default function Leaderboard() {
                   ) : topStreaks.length === 0 ? (
                     <p>No streaks yet. Start one with a friend!</p>
                   ) : (
-                    topStreaks.map(({ id, userA, userB, streak }, index) => {
+                    topStreaks.map(({ userA, userB, streak }, index) => {
                       const isCurrentUserInvolved =
-                        userA.id === user.uid || userB.id === user.uid;
+                        userA.isMe || userB.isMe;
                       return (
                         <li
-                          key={id}
+                          key={index}
                           className={`rounded-lg shadow px-4 py-3 flex items-center justify-between ${isCurrentUserInvolved
                             ? "bg-yellow-100 border border-yellow-300"
                             : "bg-white"
@@ -144,12 +165,12 @@ export default function Leaderboard() {
                               {userA.displayName} & {userB.displayName}
                             </span>
                             {isCurrentUserInvolved && (
-                              <span className="shrink-0 text-xs font-semibold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">
+                              <span className="shrink-0 text-xs font-semibold text-yellow-800 bg-yellow-200 px-2 py-0.5 rounded-full">
                                 You
                               </span>
                             )}
                           </div>
-                          <span className="text-orange-500 font-bold flex items-center gap-1 shrink-0 ml-3">
+                          <span className="text-orange-700 font-bold flex items-center gap-1 shrink-0 ml-3">
                             {streak}
                             <span className="text-2xl">🔥</span>
                           </span>
@@ -159,6 +180,7 @@ export default function Leaderboard() {
                   )}
                 </ol>
               </div>
+              </>)}
             </MainContent>
             <BottomNavbar />
           </>

@@ -26,7 +26,7 @@ export const POST = route(async (req) => {
   const docs = await db.getAll(...wanted.map((id) => db.doc(`users/${id}`)));
   const profiles = await Promise.all(
     docs.map(async (d) => {
-      const p: { id: string; exists: boolean; displayName: string; avatar: string; email?: string } = {
+      const p: { id: string; exists: boolean; displayName: string; avatar: string; email?: string; emailVerified?: boolean } = {
         id: d.id,
         exists: d.exists,
         displayName: (d.exists && d.get("displayName")) || "Unnamed",
@@ -34,7 +34,9 @@ export const POST = route(async (req) => {
       };
       if (incomingIds.has(d.id)) {
         try {
-          p.email = (await adminAuth().getUser(d.id)).email;
+          const account = await adminAuth().getUser(d.id);
+          p.email = account.email;
+          p.emailVerified = account.emailVerified; // anyone can sign up with somebody else's address
         } catch {}
       }
       return p;

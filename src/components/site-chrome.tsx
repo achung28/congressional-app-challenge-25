@@ -21,11 +21,11 @@ export function SiteHeader() {
   if (!PUBLIC_PATHS.includes(pathname)) return null;
   return (
     <header className="bg-white">
-      <nav aria-label="Main" className="mx-auto flex max-w-4xl items-center justify-between px-2 sm:px-4">
+      <nav aria-label="Main" className="mx-auto flex max-w-4xl flex-wrap items-center justify-between px-2 sm:px-4">
         <Link href="/" className={`${linkClass} text-lg! font-extrabold! text-blue-600`} aria-current={pathname === '/' ? 'page' : undefined}>
           UnReel
         </Link>
-        <ul className="flex items-center">
+        <ul className="flex flex-wrap items-center">
           {links.map(({ href, label }) => (
             <li key={href}>
               <Link

@@ -12,7 +12,12 @@ let app: App | undefined;
 export function serviceAccount(): { project_id: string; client_email: string; private_key: string } | null {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) return null;
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Without the original text: it can hold a piece of the key.
+    throw new Error("FIREBASE_SERVICE_ACCOUNT is not valid JSON.");
+  }
 }
 
 function adminApp(): App {
@@ -20,7 +25,13 @@ function adminApp(): App {
   if (getApps().length) return (app = getApps()[0]);
   const sa = serviceAccount();
   if (sa) {
-    app = initializeApp({ credential: cert({ projectId: sa.project_id, clientEmail: sa.client_email, privateKey: sa.private_key }) });
+    let credential;
+    try {
+      credential = cert({ projectId: sa.project_id, clientEmail: sa.client_email, privateKey: sa.private_key });
+    } catch {
+      throw new Error("FIREBASE_SERVICE_ACCOUNT is not a complete service-account key. Copy the whole JSON file again.");
+    }
+    app = initializeApp({ credential });
   } else if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
     app = initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-unreel" });
   } else {

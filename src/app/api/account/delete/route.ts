@@ -31,17 +31,22 @@ export const POST = route(async (req) => {
   incoming.forEach((r) => batch.delete(db.doc(`users/${r.id}/outFriendRequests/${uid}`)));
   outgoing.forEach((r) => batch.delete(db.doc(`users/${r.id}/inFriendRequests/${uid}`)));
   await batch.commit();
+  // One that a friend logged in between.
+  for (const id of connectionIds) await db.recursiveDelete(db.collection(`connections/${id}/meetups`));
 
-  // Your handle, daily counters, and the used QR codes: your own and the ones you scanned.
+  // Your handle, daily counters, the last counted days with removed friends, and the used QR codes: your own and the ones you scanned.
   const records = await Promise.all([
     db.collection("handles").where("uid", "==", uid).get(),
     db.collection("usage").where("uid", "==", uid).get(),
+    db.collection("pairDays").where("users", "array-contains", uid).get(),
     db.collection("qrRedemptions").where("owner", "==", uid).get(),
     db.collection("qrRedemptions").where("uid", "==", uid).get(),
   ]);
   await Promise.all(records.flatMap((r) => r.docs.map((d) => d.ref.delete())));
 
   await db.recursiveDelete(me);
-  await adminAuth().deleteUser(uid);
+  await adminAuth().deleteUser(uid).catch((err) => {
+    if (err?.code !== "auth/user-not-found") throw err; // already gone: the same call was sent twice
+  });
   return NextResponse.json({ ok: true });
 });
