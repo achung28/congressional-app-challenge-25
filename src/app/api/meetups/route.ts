@@ -4,6 +4,7 @@ import { adminDb } from "@/lib/server/admin";
 import { HttpError, readJson, requireUser, requireVerifiedEmail, route } from "@/lib/server/http";
 import { checkQrAge, metresBetween, QR_TTL_MS, readQrToken, validCoords } from "@/lib/server/qr";
 import { allowedDistance, cleanAccuracy } from "@/lib/server/qr-geo";
+import { longestAfter } from "@/lib/server/badges";
 import { dayBeforeRemoval, nextStreak, pairDayPath, safeTimeZone, streakEnd } from "@/lib/server/dates";
 
 // POST { token, lat, lon, accuracy, tz } → logs a meetup after checking the friend's signed QR code.
@@ -76,9 +77,15 @@ export const POST = route(async (req) => {
     );
     const { streak, endedStreak } = next;
     const streakIncreased = next.change === "up" || next.change === "restart";
-    if (next.change === "up") {
-      if (meSnap.exists) t.update(meRef, { points: FieldValue.increment(streak) });
-      if (friendSnap.exists) t.update(friendRef, { points: FieldValue.increment(1) });
+    // The scanner earns the streak in points, the friend earns 1. Both keep their longest streak for their profile and badges.
+    for (const [ref, snap, points] of [[meRef, meSnap, streak], [friendRef, friendSnap, 1]] as const) {
+      if (!snap.exists) continue;
+      const longestStreak = longestAfter(snap.get("longestStreak"), current, streak);
+      const update = {
+        ...(next.change === "up" && { points: FieldValue.increment(points) }),
+        ...(longestStreak !== snap.get("longestStreak") && { longestStreak }),
+      };
+      if (Object.keys(update).length) t.update(ref, update);
     }
     // A day that is counted already can still end later here, after a flight west. The end never moves back.
     const end = streakEnd(next.lastDay, now, tz);

@@ -54,7 +54,7 @@ export default function ConfirmEmailBox({ className, inSettings }: { className?:
       </button>
       {message && <p role="status" className="mt-1">{message}</p>}
       <p className="mt-1">
-        Wrong address? Delete this account {inSettings ? "" : "in Settings "}and sign up again.
+        Wrong address? Change it {inSettings ? "below" : "in Settings"}.
       </p>
     </div>
   );

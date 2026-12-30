@@ -8,6 +8,12 @@ import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { fileToJpeg, uploadPhoto } from "@/lib/photos";
 import { PHOTOS_ON } from "@/lib/features";
+import { apiFetch } from "@/lib/api";
+import type { ProfileStats } from "@/lib/profile-stats";
+import Badges from "@/components/badges";
+import EditBio from "@/components/edit-bio";
+import EditName from "@/components/edit-name";
+import LoadProblem from "@/components/load-problem";
 
 import { db } from "@/app/firebaseConfig";
 
@@ -15,6 +21,19 @@ export default function ProfileComponent() {
   const [user, setUser] = useState<any>(null);
   const [failed, setFailed] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const [stats, setStats] = useState<ProfileStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
+
+  async function loadStats() {
+    setStatsFailed(false);
+    try {
+      setStats(await apiFetch<ProfileStats>("/api/profile/stats", {}));
+    } catch (err) {
+      console.error("Error loading your stats:", err);
+      setStatsFailed(true);
+    }
+  }
 
   // Points and picture come from Firestore. Without them show a message, never "Points: 0".
   async function load(u: User) {
@@ -38,6 +57,7 @@ export default function ProfileComponent() {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       if (u) {
         load(u);
+        loadStats();
       } else {
         setUser(null);
       }
@@ -51,7 +71,7 @@ export default function ProfileComponent() {
       {user ? (
         <div className="space-y-2">
           <h1 className="text-lg font-bold line-clamp-2 [overflow-wrap:anywhere]">{user.displayName}</h1>
-          <div><b>Points:</b> {user.points || 0}</div>
+          <EditName name={user.displayName} onSaved={() => { if (auth.currentUser) load(auth.currentUser); }} />
           <div><b>Avatar:</b> 
             <Image 
               src={user.avatar} 
@@ -85,7 +105,25 @@ export default function ProfileComponent() {
               />
             </label>}
           </div>
-          {/* Add more fields if needed */}
+          {statsFailed ? (
+            <LoadProblem text="Couldn't load your stats and badges. Check your connection." onRetry={loadStats} />
+          ) : stats === null ? (
+            <p className="text-gray-600">Loading your stats...</p>
+          ) : (
+            <>
+              <EditBio bio={stats.bio} onSaved={(bio) => setStats({ ...stats, bio })} />
+              <dl className="grid grid-cols-3 gap-2 pt-2 text-center">
+                {[["Points", user.points || 0], ["Longest streak", stats.longestStreak], ["Friends", stats.friends]].map(([label, value]) => (
+                  <div key={label} className="flex flex-col-reverse rounded-lg border bg-white p-3">
+                    <dt className="text-xs text-gray-600">{label}</dt>
+                    <dd className="text-2xl font-bold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <h2 className="pt-2 font-bold">Badges</h2>
+              <Badges badges={stats.badges} />
+            </>
+          )}
         </div>
       ) : failed ? (
         <div className="space-y-2">

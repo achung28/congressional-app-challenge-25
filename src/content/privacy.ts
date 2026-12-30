@@ -1,14 +1,14 @@
 // Privacy page text. Edit the wording here; the page layout is in src/app/privacy/page.tsx.
 // Keep it true to what the code does: if a feature changes what data is collected, update this too.
 
-export const privacyUpdated = "24 December 2026";
+export const privacyUpdated = "30 December 2026";
 
 export const privacySections: { heading: string; points: string[] }[] = [
   {
     heading: "What UnReel stores about you",
     points: [
       "Your email address and password, kept by Firebase Authentication (Google). We never see your password.",
-      "Your display name, profile picture link and points.",
+      "Your display name, profile picture link, points, longest streak and the short text about yourself, if you write one.",
       "Your friends and the friend requests you send and receive.",
       "Each meetup you log: the date and time, and who scanned. Both phones' locations are only used to check you were together (within 100 m, or up to 250 m when a phone can't tell its place exactly); they aren't saved.",
       "Selfies and captions that were added to meetups earlier. Adding photos is switched off for now.",
@@ -22,6 +22,7 @@ export const privacySections: { heading: string; points: string[] }[] = [
       "Everyone signed in can see the leaderboard: display names, profile pictures, points and streaks. Nobody else's email is shown there.",
       "The streak list shows both friends' names together.",
       "Anyone signed in who knows your exact email address can find your display name and picture.",
+      "Your friends can see your short text, your longest streak, your badges and how many friends you have in common.",
       "Your friends can see your display name, profile picture and the meetups you share with them, with any selfie and caption added earlier.",
       "When you send someone a friend request, they see your email address. Until you have confirmed that address, it says \"address not confirmed\" next to it.",
       "Meetup locations aren't saved, so nobody can see them. Meetups logged before 15 December 2026 may still hold the location of the phone that scanned, which the two friends in that meetup can read; removing the friend or deleting your account removes it.",

@@ -3,7 +3,6 @@ import { auth } from "@/app/firebaseConfig";
 import {
   onAuthStateChanged,
   signOut,
-  updateProfile,
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
@@ -14,14 +13,11 @@ import { OLD_PHOTOS_NOTE } from "@/lib/features";
 import MainContent from "@/components/main-content";
 import ConfirmEmailBox from "@/components/confirm-email-box";
 import { Button } from "./ui/button";
-import { cleanDisplayName, MAX_DISPLAY_NAME } from "@/lib/utils";
-import Link from "next/link";
-
+import EditName from "@/components/edit-name";
+import ChangeEmail from "@/components/change-email";
 
 export default function SettingsComponent() {
   const [user, setUser] = useState<any>(null);
-  const [editingDisplayName, setEditingDisplayName] = useState(false);
-  const [newDisplayName, setNewDisplayName] = useState("");
   const [deleting, setDeleting] = useState(false);
   const deleteState = useRef({ lost: false });
   const [changingPassword, setChangingPassword] = useState(false);
@@ -84,7 +80,6 @@ export default function SettingsComponent() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
-      setNewDisplayName(u?.displayName || "");
     });
     return unsubscribe;
   }, []);
@@ -119,83 +114,11 @@ export default function SettingsComponent() {
         <div className="space-y-2">
           <div><b>Email:</b> {user.email}</div>
           <ConfirmEmailBox inSettings />
-          <div className={`flex items-center gap-2${editingDisplayName ? " flex-wrap" : ""}`}>
-            <b>Display Name:</b>
-            {editingDisplayName ? (
-              <>
-                <input
-                  type="text"
-                  value={newDisplayName}
-                  maxLength={MAX_DISPLAY_NAME}
-                  aria-label="New display name"
-                  onChange={(e) => setNewDisplayName(e.target.value)}
-                  className="flex-1 min-w-40 border rounded px-1 py-0.5 text-sm"
-                />
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    const name = cleanDisplayName(newDisplayName);
-                    if (!name) {
-                      alert("Please enter a display name.");
-                      return;
-                    }
-                    if (user) {
-                      try {
-                        await apiFetch("/api/profile", { displayName: name });
-                      } catch (err) {
-                        alert(err instanceof ApiError ? err.message : "Couldn't change your name. Please try again.");
-                        return;
-                      }
-                      await updateProfile(auth.currentUser!, { displayName: name }).catch(() => {});
-                      setUser({ ...user, displayName: name });
-                      setNewDisplayName(name);
-                      setEditingDisplayName(false);
-                    }
-                  }}
-                >
-                  Save
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setEditingDisplayName(false);
-                    setNewDisplayName(user.displayName || "");
-                  }}
-                >
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              <>
-                <span className="min-w-0 truncate" title={user.displayName}>{user.displayName}</span>
-                <button
-                  type="button"
-                  aria-label="Edit display name"
-                  className="ml-1"
-                  onClick={() => setEditingDisplayName(true)}
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="h-4 w-4 text-gray-500 hover:text-gray-700"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 112.828 2.828L11.828 15.828A2 2 0 019 17H7v-2a2 2 0 01.586-1.414z"
-                    />
-                  </svg>
-                </button>
-              </>
-            )}
-          </div>
+          <EditName name={user.displayName || ""} onSaved={(displayName) => setUser({ ...user, displayName })} />
           <br />
           <Button onClick={() => window.location.replace("/tutorial")}>Go to tutorial</Button>
           <br />
+          <ChangeEmail />
           {changingPassword ? (
             <form onSubmit={changePassword} className="space-y-2 max-w-xs">
               <label className="block text-sm">

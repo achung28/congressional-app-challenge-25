@@ -12,6 +12,8 @@ import LoadProblem from "./load-problem";
 import { loadMeetups, type Meetup } from "@/lib/friend-data";
 import { closePanels } from "@/lib/panels";
 import { usePanel } from "@/lib/use-panel";
+import Badges from "./badges";
+import type { ProfileStats } from "@/lib/profile-stats";
 
 type SuggestionData = {
   summary: string;
@@ -73,6 +75,16 @@ export default function FriendInfo({
     fetchMeetups();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId]);
+
+  // Bio, longest streak and badges. Without them the page still works, so a failure shows nothing.
+  const [stats, setStats] = useState<ProfileStats | null>(null);
+  useEffect(() => {
+    let active = true;
+    apiFetch<ProfileStats>("/api/profile/stats", { friendId })
+      .then((data) => { if (active) setStats(data); })
+      .catch((err) => console.error("Error loading a friend's stats:", err));
+    return () => { active = false; };
+  }, [friendId]);
 
   const [suggestionData, setSuggestionData] = useState<SuggestionData | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -252,6 +264,15 @@ export default function FriendInfo({
 
         {streak !== undefined && (
           <p className="text-center mb-4"><b>Streak:</b> {streak}</p>
+        )}
+        {stats && (
+          <div className="mb-4 space-y-2 text-center">
+            {stats.bio && <p className="text-gray-700 [overflow-wrap:anywhere]">{stats.bio}</p>}
+            <p className="text-sm text-gray-600">
+              Longest streak: {stats.longestStreak} · Friends in common: {stats.friendsInCommon}
+            </p>
+            <Badges badges={stats.badges} earnedOnly />
+          </div>
         )}
         
         {/* AI Meetup Suggestions */}
